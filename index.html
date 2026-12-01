@@ -183,6 +183,13 @@ body.hasbar #toast{bottom:calc(144px + env(safe-area-inset-bottom,0px))}
 .lbox p{color:var(--muted);margin:2px 0 20px}
 .lbox .fld{text-align:left}
 .lbox .err{text-align:left}
+#pin{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:24px}
+#pin .scrim{position:absolute;inset:0;background:rgba(10,14,12,.6)}
+#pin .pbox{position:relative;width:100%;max-width:360px}
+#pin h3{margin:0 0 6px;font-family:var(--display);font-size:22px;text-transform:uppercase}
+#pin p{margin:0 0 12px;color:var(--muted);font-size:14px}
+#pin .btns{display:flex;gap:10px}
+#pin .btns .btn{flex:1}
 </style>
 
 <div id="app"><header id="top"></header><main id="view"></main></div>
@@ -198,6 +205,9 @@ body.hasbar #toast{bottom:calc(144px + env(safe-area-inset-bottom,0px))}
 </div>
 <div id="toast" hidden></div>
 <div id="chg" hidden></div>
+<div id="pin" hidden><div class="scrim" data-act="pincancel"></div><div class="card pbox" role="dialog" aria-modal="true"><h3>Şifre gerekli</h3><p id="pin_m"></p>
+<label class="fld"><span>Kilit şifresi</span><input id="pin_in" type="password" autocomplete="off" enterkeyhint="go"></label>
+<p class="err" id="pin_e"></p><div class="btns"><button class="btn" data-act="pincancel">Vazgeç</button><button class="btn primary" data-act="pinok">Tamam</button></div></div></div>
 
 <div id="login" hidden><div class="lbox"><svg viewBox="0 0 44 44" aria-hidden="true"><rect width="44" height="44" rx="10" fill="#1B2F52"/><path d="M8 19L22 7l14 12" fill="none" stroke="#F28C28" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 22v14M30 22v14M14 29h16" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round"/></svg>
 <h1>Hakan Tunç İnşaat</h1><p>Şantiye Defteri</p>
@@ -228,7 +238,7 @@ function num(s){
   else if(/^\d{1,3}(\.\d{3})+$/.test(s))s=s.replace(/\./g,'');
   var n=Number(s);return isFinite(n)?n:NaN;
 }
-var DEF={p1:'Ortak 1',p2:'Ortak 2',share1:50,dayHours:9,otMult:1.5,contract:0,more:[]};
+var DEF={p1:'Ortak 1',p2:'Ortak 2',share1:50,dayHours:9,otMult:1.5,contract:0,more:[],pinHash:'',pinSalt:''};
 var CATS=['Malzeme','Yakıt','Yemek','Ulaşım','Kira','Alet / Ekipman','Elektrik / Su','Ofis','Vergi / SGK','Diğer'];
 var COLL={mjobs:'muteahhitisleri',workers:'calisanlar',teams:'ekipler',timesheet:'puantaj',jobs:'isler',payments:'odemeler',expenses:'giderler',income:'gelirler',partners:'ortaklar'};
 var S={settings:Object.assign({},DEF),mjobs:[],workers:[],teams:[],timesheet:[],jobs:[],payments:[],expenses:[],income:[],partners:[]};
@@ -276,6 +286,40 @@ function stamp(coll,id,data){
 function dput(coll,id,data){data=stamp(coll,id,data);return enqueue(coll+'/'+id,function(){return db.doc(coll+'/'+id).set(data)}).catch(fail)}
 function ddel(coll,id){return enqueue(coll+'/'+id,function(){return db.doc(coll+'/'+id).delete()}).catch(fail)}
 function newId(coll){return db.collection(coll).doc().id}
+
+/* ---------- kilit şifresi (geçmiş işlemler ve sıfırlama) ---------- */
+var unlockedUntil=0,pinCb=null;
+function sha(s){return crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)).then(function(d){return Array.prototype.map.call(new Uint8Array(d),function(x){return ('0'+x.toString(16)).slice(-2)}).join('')})}
+function newSalt(){var a=new Uint8Array(12);crypto.getRandomValues(a);return Array.prototype.map.call(a,function(x){return ('0'+x.toString(16)).slice(-2)}).join('')}
+function hasPin(){return !!(S.settings&&S.settings.pinHash)}
+function checkPin(v){
+  if(!window.crypto||!crypto.subtle)return Promise.resolve(false);
+  return sha((S.settings.pinSalt||'')+v).then(function(h){return h===S.settings.pinHash});
+}
+function guard(needed,fn){
+  if(!needed||!hasPin()||Date.now()<unlockedUntil){fn();return}
+  askPin('Geçmiş tarihli işlem için şifre gerekli.',fn);
+}
+function askPin(msg,cb,noUnlock){
+  pinCb={fn:cb,noUnlock:!!noUnlock};
+  $('#pin_m').textContent=msg;$('#pin_in').value='';$('#pin_e').textContent='';$('#pin').hidden=false;
+  setTimeout(function(){try{$('#pin_in').focus()}catch(e){}},50);
+}
+function pinOk(){
+  var v=$('#pin_in').value;
+  if(!v){$('#pin_e').textContent='Şifreyi yazın.';return}
+  checkPin(v).then(function(ok){
+    if(!ok){$('#pin_e').textContent='Şifre yanlış.';return}
+    var c=pinCb;pinCb=null;$('#pin').hidden=true;
+    if(c&&!c.noUnlock)unlockedUntil=Date.now()+300000;
+    if(c&&c.fn)c.fn();
+  });
+}
+function pinCancel(){pinCb=null;$('#pin').hidden=true;sched()}
+function batchDel(paths){
+  var chunks=[];for(var i=0;i<paths.length;i+=400)chunks.push(paths.slice(i,i+400));
+  return Promise.all(chunks.map(function(ch){var b=db.batch();ch.forEach(function(p){b.delete(db.doc(p))});return b.commit()}));
+}
 
 /* ---------- değişiklik bildirimi ---------- */
 function changeItems(){
@@ -587,6 +631,10 @@ function viewAyar(){
     '<label class="fld"><span>Mesai katsayısı</span><input id="s_ot" type="text" inputmode="decimal" value="'+esc(s.otMult)+'"></label>'+
     '<label class="fld"><span>Müteahhit sözleşme bedeli (₺, isteğe bağlı)</span><input id="s_contract" type="text" inputmode="decimal" value="'+esc(s.contract)+'"><small>Girerseniz Özet sayfasında kalan alacak görünür.</small></label>'+
     '<p class="err" id="s_err"></p><button class="btn primary block" data-act="savesettings">Kaydet</button></div>'+
+    '<div class="card" style="margin-top:14px"><h3 style="margin:0 0 6px;font-size:16px;font-weight:600">Kilit ve sıfırlama</h3>'+
+    '<p style="color:var(--muted);font-size:13px;margin:0 0 12px">'+(hasPin()?'Kilit şifresi belirlendi. Geçmiş tarihli kayıt işlemlerinde ve sıfırlamada bu şifre sorulur.':'Kilit şifresi yok. Belirlerseniz geçmiş tarihli kayıt işlemlerinde ve sıfırlamada şifre sorulur.')+'</p>'+
+    '<button class="btn block" data-act="pinset">'+(hasPin()?'Şifreyi değiştir':'Kilit şifresi belirle')+'</button>'+
+    '<button class="btn danger block" data-act="resetopen" style="margin-top:10px">Sıfırla (puantaj / tüm uygulama)</button></div>'+
     '<div class="info" style="margin-top:14px"><span>Bu telefon</span><button class="btn sm" data-act="whoami">'+esc(ME?whoName(ME):'Seçilmedi')+' · Değiştir</button></div>'+
     '<button class="btn danger block" data-act="logout" style="margin-top:14px">Çıkış yap</button>'+
     '<p style="color:var(--muted);font-size:13px;margin:14px 2px">Ortağınız aynı şifreyle kendi telefonundan girer. Girilen kayıtlar iki telefonda da görünür. İnternet yokken girilen kayıtlar telefonda saklanır, bağlantı gelince otomatik eşitlenir.</p>';
@@ -657,15 +705,18 @@ function openForm(cfg){
     if(!canWrite())return;
     var r=cfg.save(vals);
     if(typeof r==='string'){$('#f_err').textContent=r;return}
-    dput(r.coll,r.id,r.doc);
-    if(r.after)r.after();
-    closeSheet();toast('Kaydedildi');
+    var t0=today(),past=!!((r.doc&&r.doc.date&&r.doc.date<t0)||(r.pastDate&&r.pastDate<t0)||(cfg.exDate&&cfg.exDate<t0));
+    guard(past,function(){
+      dput(r.coll,r.id,r.doc);
+      if(r.after)r.after();
+      closeSheet();toast('Kaydedildi');
+    });
   };
   if(cfg.del){$('#f_del').onclick=function(){
     var b=$('#f_del');
     if(!delArmed){delArmed=true;b.textContent='Emin misiniz? Tekrar dokunun';setTimeout(function(){delArmed=false;if(b&&b.isConnected)b.textContent='Sil'},4000);return}
     if(!canWrite())return;
-    ddel(cfg.del.coll,cfg.del.id);closeSheet();toast('Silindi');
+    guard(!!(cfg.exDate&&cfg.exDate<today()),function(){ddel(cfg.del.coll,cfg.del.id);closeSheet();toast('Silindi')});
   }}
 }
 
@@ -682,7 +733,7 @@ function recForm(type,id,preset){
   var ex=id?arr.find(function(x){return x.id===id}):null;
   var rid=id||(db?newId(coll):'x'),ts=ex&&ex.ts?ex.ts:Date.now();
   var base=Object.assign({date:today()},ex||{},preset||{});
-  var cfg={del:ex?{coll:coll,id:id}:null};
+  var cfg={del:ex?{coll:coll,id:id}:null,exDate:ex&&ex.date?ex.date:''};
   var D={k:'date',label:'Tarih',type:'date'};
   var chkDate=function(v){return v.date?null:'Tarih seçin.'};
   if(type==='odeme'){
@@ -772,7 +823,7 @@ function recForm(type,id,preset){
         if(pe&&+pe.r!==r)return 'Bu tarihte bu çalışanın puantajı başka yevmiyeyle kayıtlı. Başka bir tarih seçin.';
       }
       var res={coll:coll,id:rid,doc:{name:n,rate:r,phone:(v.phone||'').trim(),active:v.active,ts:ts}};
-      if(bd>0){var bdt=v.bdate;res.after=function(){addBulk(bdt,rid,n,r,bd)}}
+      if(bd>0){var bdt=v.bdate;res.pastDate=bdt;res.after=function(){addBulk(bdt,rid,n,r,bd)}}
       return res};
   }else{
     cfg.title=ex?'Ekibi düzenle':'Ekip ekle';
@@ -790,7 +841,7 @@ function recForm(type,id,preset){
         if(!v.bdate)return 'Toplu ödeme tarihini seçin.';
       }
       var res={coll:coll,id:rid,doc:{name:n,contact:(v.contact||'').trim(),active:v.active,ts:ts}};
-      if(bp>0){var bt=v.bdate,bpy=v.bpayer;res.after=function(){dput(COLL.payments,newId(COLL.payments),{date:bt,kind:'team',ref:rid,name:n,amount:bp,payer:bpy,ptype:'hakedis',note:'Eski defter',ts:Date.now()})}}
+      if(bp>0){var bt=v.bdate,bpy=v.bpayer;res.pastDate=bt;res.after=function(){dput(COLL.payments,newId(COLL.payments),{date:bt,kind:'team',ref:rid,name:n,amount:bp,payer:bpy,ptype:'hakedis',note:'Eski defter',ts:Date.now()})}}
       return res};
   }
   openForm(cfg);
@@ -835,12 +886,93 @@ function addBulk(dt,wid,name,rate,days){
 }
 function setEntry(wid,patch){
   if(!canWrite())return;
-  var w=S.workers.find(function(x){return x.id===wid});
-  var day=dayRef(true);if(!day.entries)day.entries={};
-  var prev=day.entries[wid]||{d:0,o:0,r:w?+w.rate||0:0,n:w?w.name:''};
-  var e=Object.assign({},prev,patch);if(w)e.n=w.name;
-  if(!(e.d>0)&&!(e.o>0)&&!e.b)delete day.entries[wid];else day.entries[wid]=e;
-  persistDay(day);sched();
+  guard(date<today(),function(){
+    var w=S.workers.find(function(x){return x.id===wid});
+    var day=dayRef(true);if(!day.entries)day.entries={};
+    var prev=day.entries[wid]||{d:0,o:0,r:w?+w.rate||0:0,n:w?w.name:''};
+    var e=Object.assign({},prev,patch);if(w)e.n=w.name;
+    if(!(e.d>0)&&!(e.o>0)&&!e.b)delete day.entries[wid];else day.entries[wid]=e;
+    persistDay(day);sched();
+  });
+}
+
+function openPinSet(){
+  if(!canWrite())return;
+  if(!window.crypto||!crypto.subtle){toast('Bu tarayıcıda şifre kullanılamıyor.',true);return}
+  var has=hasPin();
+  openSheet(has?'Şifreyi değiştir':'Kilit şifresi belirle',
+    '<p style="color:var(--muted);margin:0 0 12px">Bu şifre giriş şifresinden ayrıdır. Sıfırlama ve geçmiş tarihli kayıt işlemlerinde sorulur.</p>'+
+    (has?'<label class="fld"><span>Mevcut şifre</span><input id="pn_old" type="password" autocomplete="off"></label>':'')+
+    '<label class="fld"><span>Yeni şifre (en az 4 karakter)</span><input id="pn_new" type="password" autocomplete="off"></label>'+
+    '<label class="fld"><span>Yeni şifre (tekrar)</span><input id="pn_new2" type="password" autocomplete="off"></label><p class="err" id="pn_err"></p>',
+    (has?'<button class="btn danger" data-act="pinremove" style="flex:0 0 auto">Şifreyi kaldır</button>':'')+'<button class="btn primary" data-act="pinsave">Kaydet</button>');
+}
+function doPinSave(){
+  var o=document.getElementById('pn_old'),n1=document.getElementById('pn_new').value,n2=document.getElementById('pn_new2').value,er=$('#pn_err');
+  if(n1.length<4){er.textContent='Şifre en az 4 karakter olmalı.';return}
+  if(n1!==n2){er.textContent='Şifreler aynı değil.';return}
+  if(!canWrite())return;
+  function go(){
+    var salt=newSalt();
+    sha(salt+n1).then(function(h){
+      var ns=Object.assign({},S.settings,{pinSalt:salt,pinHash:h});
+      S.settings=ns;dput('ayarlar','main',ns);unlockedUntil=Date.now()+300000;closeSheet();toast('Şifre kaydedildi');sched();
+    });
+  }
+  if(hasPin()){checkPin(o?o.value:'').then(function(ok){if(!ok){er.textContent='Mevcut şifre yanlış.';return}go()})}else go();
+}
+function doPinRemove(){
+  var o=document.getElementById('pn_old'),er=$('#pn_err');
+  if(!canWrite())return;
+  checkPin(o?o.value:'').then(function(ok){
+    if(!ok){er.textContent='Şifreyi kaldırmak için mevcut şifreyi yazın.';return}
+    var ns=Object.assign({},S.settings,{pinSalt:'',pinHash:''});
+    S.settings=ns;dput('ayarlar','main',ns);closeSheet();toast('Şifre kaldırıldı');sched();
+  });
+}
+function openReset(){
+  if(!canWrite())return;
+  if(!hasPin()){toast('Önce kilit şifresi belirleyin.',true);return}
+  openSheet('Sıfırla',
+    '<p style="color:var(--muted);margin:0 0 12px">Seçtiğiniz kısım silinir. Bu işlem geri alınamaz.</p>'+
+    '<label class="fld"><span>Ne sıfırlansın?</span><select id="r_mode">'+
+    '<option value="all">Tüm kayıtlar (proje bitti, baştan başla)</option>'+
+    '<option value="allx">Tüm kayıtlar + çalışan ve ekip listeleri</option>'+
+    '<option value="p">Sadece puantaj (tarihe kadar)</option>'+
+    '<option value="po">Puantaj + çalışan ödemeleri (tarihe kadar)</option></select>'+
+    '<small>Tüm kayıtlar: puantaj, ödemeler, giderler, gelirler, ortak parası, ekip işleri ve müteahhit işleri silinir. Çalışan ve ekip listeleri, ortak adları ve payları, kilit şifresi kalır. Sözleşme bedeli sıfırlanır.</small></label>'+
+    '<label class="fld" id="r_datewrap" hidden><span>Bu tarihe kadar olanlar silinsin</span><input id="r_date" type="date" value="'+today()+'"></label><p class="err" id="r_err"></p>',
+    '<button class="btn danger" data-act="doreset">Sıfırla</button>');
+}
+function doReset(){
+  var cut=document.getElementById('r_date').value,mode=document.getElementById('r_mode').value,er=$('#r_err');
+  var full=(mode==='all'||mode==='allx'),paths=[],what='';
+  if(full){
+    ['timesheet','payments','expenses','income','partners','jobs','mjobs'].concat(mode==='allx'?['workers','teams']:[]).forEach(function(k){
+      S[k].forEach(function(x){paths.push(COLL[k]+'/'+x.id)});
+    });
+    if(!paths.length&&!(+S.settings.contract>0)){er.textContent='Silinecek kayıt yok.';return}
+    what='Tüm kayıtlar'+(mode==='allx'?', çalışan ve ekip listeleri dahil,':'')+' ('+paths.length+' kayıt) silinecek.';
+  }else{
+    if(!cut){er.textContent='Tarih seçin.';return}
+    var days=S.timesheet.filter(function(d){return (d.date||d.id)<=cut});
+    var pays=mode==='po'?S.payments.filter(function(p){return p.kind!=='team'&&p.date<=cut}):[];
+    if(!days.length&&!pays.length){er.textContent='Bu tarihe kadar silinecek kayıt yok.';return}
+    paths=days.map(function(d){return COLL.timesheet+'/'+d.id}).concat(pays.map(function(p){return COLL.payments+'/'+p.id}));
+    what=days.length+' günlük puantaj'+(pays.length?' ve '+pays.length+' çalışan ödemesi':'')+' ('+trDate(cut)+' dahil, öncesi) silinecek.';
+  }
+  if(!confirm(what+' Kasa, kâr ve ortak hesapları buna göre değişir. Geri alınamaz. Devam edilsin mi?'))return;
+  if(full){
+    var typed=prompt('Tüm kayıtları silmek üzeresiniz. Onaylamak için SIFIRLA yazın.');
+    if((typed||'').trim().toUpperCase()!=='SIFIRLA'){toast('Vazgeçildi');return}
+  }
+  askPin('Sıfırlama için kilit şifresini girin.',function(){
+    if(!canWrite())return;
+    batchDel(paths).then(function(){
+      if(full&&+S.settings.contract>0){var ns=Object.assign({},S.settings,{contract:0});S.settings=ns;dput('ayarlar','main',ns)}
+      closeSheet();toast('Sıfırlandı');sched();
+    }).catch(fail);
+  },true);
 }
 
 /* ---------- olaylar ---------- */
@@ -885,10 +1017,19 @@ document.addEventListener('click',function(ev){
   else if(a==='dtoday'){date=today();sched()}
   else if(a==='copyy'){
     if(!canWrite())return;
-    var y=S.timesheet.find(function(d){return d.id===addDays(date,-1)});if(!y)return;
-    var day2=dayRef(true);day2.entries=JSON.parse(JSON.stringify(y.entries||{}));if(!day2.site)day2.site=y.site||'';
-    persistDay(day2);sched();toast('Dünkü liste kopyalandı');
+    guard(date<today(),function(){
+      var y=S.timesheet.find(function(d){return d.id===addDays(date,-1)});if(!y)return;
+      var day2=dayRef(true);day2.entries=JSON.parse(JSON.stringify(y.entries||{}));if(!day2.site)day2.site=y.site||'';
+      persistDay(day2);sched();toast('Dünkü liste kopyalandı');
+    });
   }
+  else if(a==='pinok'){pinOk()}
+  else if(a==='pincancel'){pinCancel()}
+  else if(a==='pinset'){openPinSet()}
+  else if(a==='pinsave'){doPinSave()}
+  else if(a==='pinremove'){doPinRemove()}
+  else if(a==='resetopen'){openReset()}
+  else if(a==='doreset'){doReset()}
   else if(a==='chgopen'){openChg()}
   else if(a==='chgseen'){
     var mx=changeItems().reduce(function(m,i){return Math.max(m,i.upd)},SEEN);
@@ -945,13 +1086,14 @@ document.addEventListener('click',function(ev){
     if(bad){err.textContent='Ortakların kâr payı 0 ile 100 arasında olmalı.';return}
     if(sum2>100){err.textContent='Kâr payları toplamı 100 değerini geçemez.';return}
     if(!canWrite())return;
-    var ns={p1:g('s_p1').trim()||DEF.p1,p2:g('s_p2').trim()||DEF.p2,share1:sh,dayHours:hr,otMult:ot,contract:ct,more:more2};
+    var ns={p1:g('s_p1').trim()||DEF.p1,p2:g('s_p2').trim()||DEF.p2,share1:sh,dayHours:hr,otMult:ot,contract:ct,more:more2,pinHash:S.settings.pinHash||'',pinSalt:S.settings.pinSalt||''};
     S.settings=ns;dput('ayarlar','main',ns);err.textContent='';toast('Ayarlar kaydedildi');sched();
   }
 });
 document.addEventListener('change',function(ev){
   var t=ev.target;
   if(t.id==='pdate'&&t.value){date=t.value;sched()}
+  else if(t.id==='r_mode'){var rw=document.getElementById('r_datewrap');if(rw)rw.hidden=(t.value==='all'||t.value==='allx')}
   else if(t.classList&&t.classList.contains('brate')){
     var bv=num(t.value);
     if(isNaN(bv)||bv<0){toast('Günlük ücreti sayı olarak yazın.',true);sched();return}
@@ -959,12 +1101,18 @@ document.addEventListener('change',function(ev){
   }
   else if(t.id==='psite'){
     if(!canWrite())return;
-    var site=t.value.trim(),day=dayRef(false);
-    if(!day&&!site)return;
-    day=dayRef(true);day.site=site;persistDay(day);
+    var site=t.value.trim();
+    guard(date<today(),function(){
+      var day=dayRef(false);
+      if(!day&&!site)return;
+      day=dayRef(true);day.site=site;persistDay(day);
+    });
   }
 });
-document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!$('#sheet').hidden)closeSheet()});
+document.addEventListener('keydown',function(e){
+  if(e.key==='Escape'){if(!$('#pin').hidden){pinCancel();return}if(!$('#sheet').hidden)closeSheet()}
+  if(e.key==='Enter'&&!$('#pin').hidden&&document.activeElement&&document.activeElement.id==='pin_in')pinOk();
+});
 
 /* ---------- başlangıç ---------- */
 function clone(o){return JSON.parse(JSON.stringify(o))}
