@@ -633,7 +633,8 @@ function viewAyar(){
     '<p class="err" id="s_err"></p><button class="btn primary block" data-act="savesettings">Kaydet</button></div>'+
     '<div class="card" style="margin-top:14px"><h3 style="margin:0 0 6px;font-size:16px;font-weight:600">Kilit ve sıfırlama</h3>'+
     '<p style="color:var(--muted);font-size:13px;margin:0 0 12px">'+(hasPin()?'Kilit şifresi belirlendi. Geçmiş tarihli kayıt işlemlerinde ve sıfırlamada bu şifre sorulur.':'Kilit şifresi yok. Belirlerseniz geçmiş tarihli kayıt işlemlerinde ve sıfırlamada şifre sorulur.')+'</p>'+
-    '<button class="btn block" data-act="pinset">'+(hasPin()?'Şifreyi değiştir':'Kilit şifresi belirle')+'</button>'+
+    '<button class="btn block" data-act="pinset">'+(hasPin()?'Kilit şifresini değiştir':'Kilit şifresi belirle')+'</button>'+
+    '<button class="btn block" data-act="loginpwset" style="margin-top:10px">Giriş şifresini değiştir</button>'+
     '<button class="btn danger block" data-act="resetopen" style="margin-top:10px">Sıfırla (puantaj / tüm uygulama)</button></div>'+
     '<div class="info" style="margin-top:14px"><span>Bu telefon</span><button class="btn sm" data-act="whoami">'+esc(ME?whoName(ME):'Seçilmedi')+' · Değiştir</button></div>'+
     '<button class="btn danger block" data-act="logout" style="margin-top:14px">Çıkış yap</button>'+
@@ -930,6 +931,37 @@ function doPinRemove(){
     S.settings=ns;dput('ayarlar','main',ns);closeSheet();toast('Şifre kaldırıldı');sched();
   });
 }
+function openLoginPw(){
+  if(!canWrite())return;
+  openSheet('Giriş şifresini değiştir',
+    '<p style="color:var(--muted);margin:0 0 12px">Uygulamayı açarken yazılan şifre budur. Kilit şifresinden ayrıdır. Değiştirince yeni şifreyi ortağınıza siz söylemelisiniz.</p>'+
+    '<label class="fld"><span>Mevcut giriş şifresi</span><input id="lp_old" type="password" autocomplete="off"></label>'+
+    '<label class="fld"><span>Yeni giriş şifresi (en az 6 karakter)</span><input id="lp_new" type="password" autocomplete="off"></label>'+
+    '<label class="fld"><span>Yeni giriş şifresi (tekrar)</span><input id="lp_new2" type="password" autocomplete="off"></label><p class="err" id="lp_err"></p>',
+    '<button class="btn primary" data-act="loginpwsave">Değiştir</button>');
+}
+function doLoginPw(){
+  var o=document.getElementById('lp_old').value,n1=document.getElementById('lp_new').value,n2=document.getElementById('lp_new2').value,er=$('#lp_err');
+  var u=authRef&&authRef.currentUser,cfg=window.FIREBASE_CONFIG;
+  if(!u||!cfg||!cfg.email){er.textContent='Oturum bulunamadı. Çıkış yapıp tekrar girin.';return}
+  if(!o){er.textContent='Mevcut şifreyi yazın.';return}
+  if(n1.length<6){er.textContent='Yeni şifre en az 6 karakter olmalı.';return}
+  if(n1!==n2){er.textContent='Yeni şifreler aynı değil.';return}
+  if(n1===o){er.textContent='Yeni şifre eskisiyle aynı.';return}
+  var run=function(){
+    var cred=firebase.auth.EmailAuthProvider.credential(cfg.email,o);
+    u.reauthenticateWithCredential(cred).then(function(){return u.updatePassword(n1)}).then(function(){
+      closeSheet();toast('Giriş şifresi değişti');
+    }).catch(function(e){
+      var c=e&&e.code;
+      er.textContent=(c==='auth/wrong-password'||c==='auth/invalid-credential'||c==='auth/invalid-login-credentials')?'Mevcut giriş şifresi yanlış.':
+        c==='auth/weak-password'?'Yeni şifre çok zayıf.':
+        c==='auth/network-request-failed'?'İnternet yok.':
+        c==='auth/too-many-requests'?'Çok fazla deneme yapıldı, biraz bekleyin.':'Şifre değiştirilemedi.';
+    });
+  };
+  if(hasPin())askPin('Giriş şifresini değiştirmek için kilit şifresini girin.',run,true);else run();
+}
 function openReset(){
   if(!canWrite())return;
   if(!hasPin()){toast('Önce kilit şifresi belirleyin.',true);return}
@@ -962,11 +994,7 @@ function doReset(){
     what=days.length+' günlük puantaj'+(pays.length?' ve '+pays.length+' çalışan ödemesi':'')+' ('+trDate(cut)+' dahil, öncesi) silinecek.';
   }
   if(!confirm(what+' Kasa, kâr ve ortak hesapları buna göre değişir. Geri alınamaz. Devam edilsin mi?'))return;
-  if(full){
-    var typed=prompt('Tüm kayıtları silmek üzeresiniz. Onaylamak için SIFIRLA yazın.');
-    if((typed||'').trim().toUpperCase()!=='SIFIRLA'){toast('Vazgeçildi');return}
-  }
-  askPin('Sıfırlama için kilit şifresini girin.',function(){
+  askPin((full?'Tüm kayıtlar silinecek. ':'')+'Sıfırlamak için kilit şifresini girin.',function(){
     if(!canWrite())return;
     batchDel(paths).then(function(){
       if(full&&+S.settings.contract>0){var ns=Object.assign({},S.settings,{contract:0});S.settings=ns;dput('ayarlar','main',ns)}
@@ -1026,6 +1054,8 @@ document.addEventListener('click',function(ev){
   else if(a==='pinok'){pinOk()}
   else if(a==='pincancel'){pinCancel()}
   else if(a==='pinset'){openPinSet()}
+  else if(a==='loginpwset'){openLoginPw()}
+  else if(a==='loginpwsave'){doLoginPw()}
   else if(a==='pinsave'){doPinSave()}
   else if(a==='pinremove'){doPinRemove()}
   else if(a==='resetopen'){openReset()}
