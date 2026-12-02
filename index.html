@@ -113,7 +113,7 @@ dl dt.tot{color:var(--ink)}
 .summary b{font-family:var(--display);font-size:20px;font-weight:700}
 .w{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin-bottom:10px}
 .w .head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
-.w .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.w .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .w .rt{font-size:12.5px;color:var(--muted);white-space:nowrap}
 .ctl{display:grid;grid-template-columns:1fr auto;gap:10px;margin-top:10px;align-items:center}
 .seg{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:10px;overflow:hidden}
@@ -587,7 +587,7 @@ function viewPuantaj(){
     var amt=d*r+o*r/hrs*mult;totD+=d;totO+=o;totA+=amt;
     var bl=e&&e.b,br=e&&+e.br>0?+e.br:r,bamt=bl?d*br+o*br/hrs*mult:0;totB+=bamt;
     function sb(v,l){return '<button class="'+(d===v?'on':'')+'" data-act="pd" data-w="'+esc(w.id)+'" data-v="'+v+'" aria-pressed="'+(d===v)+'">'+l+'</button>'}
-    return '<div class="w"><div class="head"><div class="nm">'+esc(w.name)+'</div><div class="rt">günlük '+money(r)+'</div></div>'+
+    return '<div class="w"><div class="head"><div class="nm" data-lp="'+esc(w.id)+'">'+esc(w.name)+'</div><div class="rt">günlük '+money(r)+'</div></div>'+
       '<div class="ctl"><div class="seg">'+sb(0,'Yok')+sb(0.5,'½')+sb(1,'1 gün')+'</div>'+
       '<div class="step"><button data-act="po" data-w="'+esc(w.id)+'" data-v="-1" aria-label="Mesai azalt">−</button><span><b>'+nf.format(o)+'</b>mesai sa</span><button data-act="po" data-w="'+esc(w.id)+'" data-v="1" aria-label="Mesai artır">+</button></div></div>'+
       '<div class="bill"><button class="chip '+(bl?'on':'')+'" data-act="pb" data-w="'+esc(w.id)+'" aria-pressed="'+(!!bl)+'">Müteahhite yevmiye</button>'+
@@ -608,7 +608,8 @@ function viewPuantaj(){
   if(!list.length){
     h+='<div class="list"><div class="empty">Puantaj için önce çalışan ekleyin.</div></div><div class="bar" style="margin-top:12px"><button class="btn primary block" data-act="addw">+ Çalışan ekle</button></div>';
   }else{
-    h+=rows+'<div class="bar"><button class="btn block" data-act="addw">+ Çalışan ekle</button></div>';
+    h+=rows+'<div class="bar"><button class="btn block" data-act="addw">+ Çalışan ekle</button></div>'
+    h+='<p style="color:var(--muted);font-size:13px;text-align:center;margin:8px 0 0">Bir çalışanı silmek için adına basılı tutun.</p>';
   }
   return h;
 }
@@ -710,7 +711,7 @@ function openForm(cfg){
     guard(past,function(){
       dput(r.coll,r.id,r.doc);
       if(r.after)r.after();
-      closeSheet();toast('Kaydedildi');
+      closeSheet();toast(r.msg||'Kaydedildi');
     });
   };
   if(cfg.del){$('#f_del').onclick=function(){
@@ -727,6 +728,7 @@ function personOpts(kind){
   var arr=kind==='team'?S.teams:S.workers;
   return arr.slice().sort(function(a,b){return (a.active==='no')-(b.active==='no')||String(a.name).localeCompare(b.name,'tr')}).map(function(x){return [x.id,x.name+(x.active==='no'?' (pasif)':'')]});
 }
+function normName(x){return String(x||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('tr')}
 function nameOf(kind,id){var arr=kind==='team'?S.teams:S.workers;var x=arr.find(function(a){return a.id===id});return x?x.name:''}
 function recForm(type,id,preset){
   var coll=COLL[{odeme:'payments',gider:'expenses',gelir:'income',ortak:'partners',is:'jobs',mj:'mjobs',worker:'workers',team:'teams'}[type]];
@@ -813,18 +815,22 @@ function recForm(type,id,preset){
       {type:'info',k:'btot',label:'Toplu yevmiye tutarı',fn:function(v){var d=num(v.bdays),r=num(v.rate);return money((isNaN(d)?0:d)*(isNaN(r)?0:r))}},
       {k:'phone',label:'Telefon (isteğe bağlı)',type:'tel'},
       {k:'active',label:'Durum',type:'select',opts:[['yes','Aktif'],['no','Pasif (listede görünmez)']]}]};
-    cfg.save=function(v){var n=(v.name||'').trim(),r=num(v.rate);if(!n)return 'Adı yazın.';if(isNaN(r)||r<0)return 'Günlük yevmiyeyi yazın.';
+    cfg.save=function(v){var n=(v.name||'').trim().replace(/\s+/g,' '),r=num(v.rate);if(!n)return 'Adı yazın.';if(isNaN(r)||r<0)return 'Günlük yevmiyeyi yazın.';
+      var mid=rid,mw=null;
+      if(!ex){var key=normName(n);mw=S.workers.find(function(w){return normName(w.name)===key})||null;if(mw)mid=mw.id}
       var bd=0;
       if(String(v.bdays||'').trim()){
         bd=num(v.bdays);
         if(isNaN(bd)||bd<=0)return 'Toplu yevmiye gün sayısını sayı olarak yazın.';
         if(!v.bdate)return 'Toplu yevmiye tarihini seçin.';
         if(!(r>0))return 'Toplu yevmiye için günlük yevmiyeyi yazın.';
-        var dd=S.timesheet.find(function(d){return d.id===v.bdate}),pe=dd&&dd.entries?dd.entries[rid]:null;
+        var dd=S.timesheet.find(function(d){return d.id===v.bdate}),pe=dd&&dd.entries?dd.entries[mid]:null;
         if(pe&&+pe.r!==r)return 'Bu tarihte bu çalışanın puantajı başka yevmiyeyle kayıtlı. Başka bir tarih seçin.';
       }
-      var res={coll:coll,id:rid,doc:{name:n,rate:r,phone:(v.phone||'').trim(),active:v.active,ts:ts}};
-      if(bd>0){var bdt=v.bdate;res.pastDate=bdt;res.after=function(){addBulk(bdt,rid,n,r,bd)}}
+      if(mw&&!(bd>0))return mw.name+' zaten listede. Mevcut kayda gün eklemek için "Toplu yevmiye: gün sayısı" alanını doldurun.';
+      var res={coll:coll,id:mid,doc:{name:mw?mw.name:n,rate:r,phone:(v.phone||'').trim()||(mw&&mw.phone)||'',active:mw?'yes':v.active,ts:ts}};
+      if(mw)res.msg=mw.name+' ile birleştirildi · +'+nf.format(bd)+' gün';
+      if(bd>0){var bdt=v.bdate,bn=res.doc.name;res.pastDate=bdt;res.after=function(){addBulk(bdt,mid,bn,r,bd)}}
       return res};
   }else{
     cfg.title=ex?'Ekibi düzenle':'Ekip ekle';
@@ -894,6 +900,32 @@ function setEntry(wid,patch){
     var e=Object.assign({},prev,patch);if(w)e.n=w.name;
     if(!(e.d>0)&&!(e.o>0)&&!e.b)delete day.entries[wid];else day.entries[wid]=e;
     persistDay(day);sched();
+  });
+}
+
+/* çalışanı tamamen silme (puantajda isme basılı tutunca) */
+function openWorkerDelete(id){
+  if(!canWrite())return;
+  var w=S.workers.find(function(x){return x.id===id});if(!w)return;
+  var days=S.timesheet.filter(function(d){return d.entries&&d.entries[id]}).length;
+  var pays=S.payments.filter(function(p){return p.ref===id&&p.kind!=='team'});
+  var tot=pays.reduce(function(a2,p){return a2+(+p.amount||0)},0);
+  var h='<p style="margin:0 0 10px"><b>'+esc(w.name)+'</b> tamamen silinecek.</p>'+
+    '<div class="pcard"><dl><dt>Puantaj kaydı</dt><dd>'+days+' gün</dd><dt>Ödeme / avans kaydı</dt><dd>'+pays.length+' adet'+(pays.length?' · '+money(tot):'')+'</dd></dl></div>'+
+    '<p style="color:var(--muted);margin:12px 0 0">Çalışan, tüm puantaj kayıtları ve ödemeleri silinir; kasa ve hesaplardan da düşer. Bu işlem geri alınamaz.</p>';
+  openSheet('Çalışanı sil',h,'<button class="btn" data-act="closesheet">Vazgeç</button><button class="btn danger" data-act="wdelgo" data-id="'+esc(id)+'">Tamamen sil</button>');
+}
+function doWorkerDelete(id){
+  if(!canWrite())return;
+  var w=S.workers.find(function(x){return x.id===id});if(!w){closeSheet();return}
+  var nm=w.name;
+  guard(true,function(){
+    S.timesheet.slice().forEach(function(d){
+      if(d.entries&&d.entries[id]){delete d.entries[id];persistDay(d)}
+    });
+    S.payments.filter(function(p){return p.ref===id&&p.kind!=='team'}).forEach(function(p){ddel(COLL.payments,p.id)});
+    ddel(COLL.workers,id);
+    closeSheet();toast(nm+' silindi');sched();
   });
 }
 
@@ -1004,6 +1036,18 @@ function doReset(){
 }
 
 /* ---------- olaylar ---------- */
+(function(){
+  var lpT=null,lpX=0,lpY=0;
+  function clr(){if(lpT){clearTimeout(lpT);lpT=null}}
+  document.addEventListener('pointerdown',function(ev){
+    var el=ev.target.closest&&ev.target.closest('[data-lp]');if(!el)return;
+    lpX=ev.clientX;lpY=ev.clientY;clr();
+    lpT=setTimeout(function(){lpT=null;try{if(navigator.vibrate)navigator.vibrate(30)}catch(e){}openWorkerDelete(el.getAttribute('data-lp'))},550);
+  });
+  document.addEventListener('pointermove',function(ev){if(lpT&&(Math.abs(ev.clientX-lpX)>10||Math.abs(ev.clientY-lpY)>10))clr()});
+  ['pointerup','pointercancel','scroll'].forEach(function(n){document.addEventListener(n,clr,true)});
+  document.addEventListener('contextmenu',function(ev){if(ev.target.closest&&ev.target.closest('[data-lp]'))ev.preventDefault()});
+})();
 document.addEventListener('click',function(ev){
   var el=ev.target.closest('[data-act]');if(!el)return;
   var a=el.getAttribute('data-act'),v=el.getAttribute('data-v'),id=el.getAttribute('data-id'),t=el.getAttribute('data-t');
@@ -1031,6 +1075,7 @@ document.addEventListener('click',function(ev){
   else if(a==='person'){openPerson(el.getAttribute('data-k'),id)}
   else if(a==='editp'){recForm(el.getAttribute('data-k'),id)}
   else if(a==='payfor'){if(!canWrite())return;var k=el.getAttribute('data-k');recForm('odeme',null,{kind:k,ref:id,date:today()})}
+  else if(a==='wdelgo'){doWorkerDelete(id)}
   else if(a==='pd'){setEntry(el.getAttribute('data-w'),{d:Number(v)})}
   else if(a==='po'){
     var wid=el.getAttribute('data-w'),day=dayRef(false),cur=day&&day.entries&&day.entries[wid]?+day.entries[wid].o||0:0;
