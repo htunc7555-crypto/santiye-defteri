@@ -113,7 +113,7 @@ dl dt.tot{color:var(--ink)}
 .summary b{font-family:var(--display);font-size:20px;font-weight:700}
 .w{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin-bottom:10px}
 .w .head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
-.w .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.w .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .w .rt{font-size:12.5px;color:var(--muted);white-space:nowrap}
 .ctl{display:grid;grid-template-columns:1fr auto;gap:10px;margin-top:10px;align-items:center}
 .seg{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:10px;overflow:hidden}
@@ -587,13 +587,14 @@ function viewPuantaj(){
     var amt=d*r+o*r/hrs*mult;totD+=d;totO+=o;totA+=amt;
     var bl=e&&e.b,br=e&&+e.br>0?+e.br:r,bamt=bl?d*br+o*br/hrs*mult:0;totB+=bamt;
     function sb(v,l){return '<button class="'+(d===v?'on':'')+'" data-act="pd" data-w="'+esc(w.id)+'" data-v="'+v+'" aria-pressed="'+(d===v)+'">'+l+'</button>'}
-    return '<div class="w"><div class="head"><div class="nm" data-lp="'+esc(w.id)+'">'+esc(w.name)+'</div><div class="rt">günlük '+money(r)+'</div></div>'+
+    return '<div class="w"><div class="head"><div class="nm">'+esc(w.name)+'</div><div class="rt">günlük '+money(r)+'</div></div>'+
       '<div class="ctl"><div class="seg">'+sb(0,'Yok')+sb(0.5,'½')+sb(1,'1 gün')+'</div>'+
       '<div class="step"><button data-act="po" data-w="'+esc(w.id)+'" data-v="-1" aria-label="Mesai azalt">−</button><span><b>'+nf.format(o)+'</b>mesai sa</span><button data-act="po" data-w="'+esc(w.id)+'" data-v="1" aria-label="Mesai artır">+</button></div></div>'+
       '<div class="bill"><button class="chip '+(bl?'on':'')+'" data-act="pb" data-w="'+esc(w.id)+'" aria-pressed="'+(!!bl)+'">Müteahhite yevmiye</button>'+
       (bl?'<label>günlük <input class="brate" data-w="'+esc(w.id)+'" type="text" inputmode="decimal" value="'+br+'"> ₺</label>':'')+'</div>'+
       '<div class="line"><span>Günün tutarı</span><b class="num">'+money(amt)+'</b></div>'+
-      (bl?'<div class="line"><span>Müteahhite yazılan</span><b class="num">'+money(bamt)+'</b></div>':'')+'</div>';
+      (bl?'<div class="line"><span>Müteahhite yazılan</span><b class="num">'+money(bamt)+'</b></div>':'')+
+      (S.workers.some(function(x){return x.id===w.id})?'<div class="bar" style="margin:10px 0 0"><button class="btn sm grow" data-act="wrecs" data-id="'+esc(w.id)+'">Kayıtları düzenle</button><button class="btn sm danger" data-act="wdel" data-id="'+esc(w.id)+'">Sil</button></div>':'')+'</div>';
   }).join('');
   var yest=S.timesheet.find(function(d){return d.id===addDays(date,-1)});
   var canCopy=!Object.keys(en).length&&yest&&Object.keys(yest.entries||{}).length;
@@ -609,7 +610,6 @@ function viewPuantaj(){
     h+='<div class="list"><div class="empty">Puantaj için önce çalışan ekleyin.</div></div><div class="bar" style="margin-top:12px"><button class="btn primary block" data-act="addw">+ Çalışan ekle</button></div>';
   }else{
     h+=rows+'<div class="bar"><button class="btn block" data-act="addw">+ Çalışan ekle</button></div>'
-    h+='<p style="color:var(--muted);font-size:13px;text-align:center;margin:8px 0 0">Bir çalışanı silmek için adına basılı tutun.</p>';
   }
   return h;
 }
@@ -709,16 +709,16 @@ function openForm(cfg){
     if(typeof r==='string'){$('#f_err').textContent=r;return}
     var t0=today(),past=!!((r.doc&&r.doc.date&&r.doc.date<t0)||(r.pastDate&&r.pastDate<t0)||(cfg.exDate&&cfg.exDate<t0));
     guard(past,function(){
-      dput(r.coll,r.id,r.doc);
+      if(r.run)r.run();else dput(r.coll,r.id,r.doc);
       if(r.after)r.after();
-      closeSheet();toast(r.msg||'Kaydedildi');
+      closeSheet();toast(r.msg||'Kaydedildi');if(cfg.onDone)cfg.onDone();
     });
   };
   if(cfg.del){$('#f_del').onclick=function(){
     var b=$('#f_del');
     if(!delArmed){delArmed=true;b.textContent='Emin misiniz? Tekrar dokunun';setTimeout(function(){delArmed=false;if(b&&b.isConnected)b.textContent='Sil'},4000);return}
     if(!canWrite())return;
-    guard(!!(cfg.exDate&&cfg.exDate<today()),function(){ddel(cfg.del.coll,cfg.del.id);closeSheet();toast('Silindi')});
+    guard(!!(cfg.exDate&&cfg.exDate<today()),function(){if(cfg.del.run)cfg.del.run();else ddel(cfg.del.coll,cfg.del.id);closeSheet();toast('Silindi');if(cfg.onDone)cfg.onDone()});
   }}
 }
 
@@ -868,7 +868,7 @@ function openPerson(kind,id){
   if(jobs.length){h+='<h2>İşler</h2><div class="list">'+jobs.map(function(j){return '<button class="row" data-act="rec" data-t="is" data-id="'+esc(j.id)+'"><div class="main"><div class="t">'+esc(j.desc||'İş')+'</div><div class="s">'+trDate(j.date)+' · '+nf.format(j.qty)+' '+esc(j.unit||'')+' × '+money(j.price)+'</div></div><div class="amt">'+money((+j.qty||0)*(+j.price||0))+'</div></button>'}).join('')+'</div>'}
   h+='<h2>Ödemeler</h2>';
   h+=pays.length?'<div class="list">'+pays.map(function(p){return '<button class="row" data-act="rec" data-t="odeme" data-id="'+esc(p.id)+'"><div class="main"><div class="t">'+trDate(p.date)+' · '+ptLabel(p)+'</div><div class="s">'+esc((p.note||'—')+payerTxt(p.payer))+'</div></div><div class="amt neg">−'+money(p.amount)+'</div></button>'}).join('')+'</div>':'<div class="list"><div class="empty">Henüz ödeme yok.</div></div>';
-  openSheet(rec.name,h,'<button class="btn" data-act="editp" data-k="'+kind+'" data-id="'+esc(id)+'">Düzenle</button><button class="btn primary" data-act="payfor" data-k="'+kind+'" data-id="'+esc(id)+'">Ödeme yap</button>');
+  openSheet(rec.name,h,'<button class="btn" data-act="editp" data-k="'+kind+'" data-id="'+esc(id)+'">Düzenle</button>'+(isW?'<button class="btn" data-act="wrecs" data-id="'+esc(id)+'">Puantaj</button>':'')+'<button class="btn primary" data-act="payfor" data-k="'+kind+'" data-id="'+esc(id)+'">Ödeme yap</button>');
 }
 
 /* ---------- puantaj yazma ---------- */
@@ -903,7 +903,56 @@ function setEntry(wid,patch){
   });
 }
 
-/* çalışanı tamamen silme (puantajda isme basılı tutunca) */
+/* çalışanın puantaj kayıtlarını listele / düzenle (eski toplu yevmiyeler dahil) */
+function openWorkerRecs(wid){
+  var w=S.workers.find(function(x){return x.id===wid});
+  var hrs=+S.settings.dayHours||9,mult=+S.settings.otMult||1.5;
+  var list=[];
+  S.timesheet.forEach(function(d){var e=d.entries&&d.entries[wid];if(e)list.push({dt:d.id,e:e})});
+  list.sort(function(a,b){return a.dt<b.dt?1:-1});
+  var h=list.length?'<div class="list">'+list.map(function(x){
+    var e=x.e,d=+e.d||0,o=+e.o||0,r=+e.r||0,amt=d*r+o*r/hrs*mult;
+    return '<button class="row" data-act="wrow" data-w="'+esc(wid)+'" data-dt="'+esc(x.dt)+'"><div class="main"><div class="t">'+trDate(x.dt)+' · '+nf.format(d)+' gün'+(o>0?' + '+nf.format(o)+' sa mesai':'')+'</div><div class="s">günlük '+money(r)+'</div></div><div class="amt">'+money(amt)+'</div></button>';
+  }).join('')+'</div>':'<div class="list"><div class="empty">Bu çalışanın puantaj kaydı yok.</div></div>';
+  h+='<p style="color:var(--muted);margin:10px 0 0;font-size:13px">Düzenlemek veya silmek istediğiniz kayda dokunun.</p>';
+  openSheet((w?w.name:'Çalışan')+' · puantaj kayıtları',h,'<button class="btn" data-act="closesheet">Kapat</button>'+(w?'<button class="btn danger" data-act="wdel" data-id="'+esc(wid)+'">Çalışanı sil</button>':''));
+}
+function openEntryForm(wid,dt){
+  if(!canWrite())return;
+  var day0=S.timesheet.find(function(d){return d.id===dt}),e0=day0&&day0.entries?day0.entries[wid]:null;
+  if(!e0)return;
+  var hrs=+S.settings.dayHours||9,mult=+S.settings.otMult||1.5;
+  var emp=function(x){return !String(x==null?'':x).trim()};
+  var cfg={title:'Puantaj kaydını düzenle',exDate:dt,onDone:function(){openWorkerRecs(wid)},
+    values:{date:dt,d:String(+e0.d||0),o:(+e0.o>0?String(+e0.o):''),r:String(+e0.r||0)},
+    del:{run:function(){var dy=S.timesheet.find(function(d){return d.id===dt});if(dy&&dy.entries){delete dy.entries[wid];persistDay(dy)}}},
+    fields:function(){return [{k:'date',label:'Tarih',type:'date'},
+      {k:'d',label:'Gün sayısı',type:'number',hint:'Eski toplu yevmiye ise toplam gün sayısı burada yazar; istediğiniz gibi değiştirin.'},
+      {k:'o',label:'Mesai (saat, isteğe bağlı)',type:'number'},
+      {k:'r',label:'Günlük yevmiye (₺)',type:'money'},
+      {type:'info',k:'tot',label:'Tutar',fn:function(v){var d=emp(v.d)?0:num(v.d),o=emp(v.o)?0:num(v.o),r=num(v.r);d=isNaN(d)?0:d;o=isNaN(o)?0:o;r=isNaN(r)?0:r;return money(d*r+o*r/hrs*mult)}}]},
+    save:function(v){
+      var nd=v.date,d=emp(v.d)?0:num(v.d),o=emp(v.o)?0:num(v.o),r=num(v.r);
+      if(!nd)return 'Tarih seçin.';
+      if(isNaN(d)||d<0)return 'Gün sayısını sayı olarak yazın.';
+      if(isNaN(o)||o<0)return 'Mesai saatini sayı olarak yazın.';
+      if(isNaN(r)||r<0)return 'Günlük yevmiyeyi yazın.';
+      if(!(d>0)&&!(o>0)&&!e0.b)return 'Gün veya mesai yazın. Kaydı kaldırmak için Sil düğmesini kullanın.';
+      if(nd!==dt){var t=S.timesheet.find(function(x){return x.id===nd});if(t&&t.entries&&t.entries[wid])return 'Bu tarihte bu çalışanın başka bir kaydı var. O kaydı düzenleyin veya başka tarih seçin.'}
+      var pd=nd<dt?nd:dt;
+      return {pastDate:pd,run:function(){
+        var e=Object.assign({},e0,{d:d,o:o,r:r});
+        if(nd!==dt){var od=S.timesheet.find(function(x){return x.id===dt});if(od&&od.entries){delete od.entries[wid];persistDay(od)}}
+        var ndy=S.timesheet.find(function(x){return x.id===nd});
+        if(!ndy){ndy={id:nd,date:nd,site:'',entries:{}};S.timesheet.push(ndy)}
+        if(!ndy.entries)ndy.entries={};
+        ndy.entries[wid]=e;persistDay(ndy);
+      }};
+    }};
+  openForm(cfg);
+}
+
+/* çalışanı tamamen silme */
 function openWorkerDelete(id){
   if(!canWrite())return;
   var w=S.workers.find(function(x){return x.id===id});if(!w)return;
@@ -1036,18 +1085,6 @@ function doReset(){
 }
 
 /* ---------- olaylar ---------- */
-(function(){
-  var lpT=null,lpX=0,lpY=0;
-  function clr(){if(lpT){clearTimeout(lpT);lpT=null}}
-  document.addEventListener('pointerdown',function(ev){
-    var el=ev.target.closest&&ev.target.closest('[data-lp]');if(!el)return;
-    lpX=ev.clientX;lpY=ev.clientY;clr();
-    lpT=setTimeout(function(){lpT=null;try{if(navigator.vibrate)navigator.vibrate(30)}catch(e){}openWorkerDelete(el.getAttribute('data-lp'))},550);
-  });
-  document.addEventListener('pointermove',function(ev){if(lpT&&(Math.abs(ev.clientX-lpX)>10||Math.abs(ev.clientY-lpY)>10))clr()});
-  ['pointerup','pointercancel','scroll'].forEach(function(n){document.addEventListener(n,clr,true)});
-  document.addEventListener('contextmenu',function(ev){if(ev.target.closest&&ev.target.closest('[data-lp]'))ev.preventDefault()});
-})();
 document.addEventListener('click',function(ev){
   var el=ev.target.closest('[data-act]');if(!el)return;
   var a=el.getAttribute('data-act'),v=el.getAttribute('data-v'),id=el.getAttribute('data-id'),t=el.getAttribute('data-t');
@@ -1076,6 +1113,9 @@ document.addEventListener('click',function(ev){
   else if(a==='editp'){recForm(el.getAttribute('data-k'),id)}
   else if(a==='payfor'){if(!canWrite())return;var k=el.getAttribute('data-k');recForm('odeme',null,{kind:k,ref:id,date:today()})}
   else if(a==='wdelgo'){doWorkerDelete(id)}
+  else if(a==='wdel'){openWorkerDelete(id)}
+  else if(a==='wrecs'){openWorkerRecs(id)}
+  else if(a==='wrow'){openEntryForm(el.getAttribute('data-w'),el.getAttribute('data-dt'))}
   else if(a==='pd'){setEntry(el.getAttribute('data-w'),{d:Number(v)})}
   else if(a==='po'){
     var wid=el.getAttribute('data-w'),day=dayRef(false),cur=day&&day.entries&&day.entries[wid]?+day.entries[wid].o||0:0;
