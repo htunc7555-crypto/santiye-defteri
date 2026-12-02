@@ -101,6 +101,8 @@ dl dt.tot{color:var(--ink)}
 .btn.sm{min-height:40px;padding:0 14px;font-size:14px}
 .bar{display:flex;gap:8px;align-items:center;margin-bottom:12px}
 .bar .grow{flex:1}
+.searchbox{margin-bottom:12px}
+.searchbox input{width:100%;min-height:48px;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:0 12px;font-size:16px;box-sizing:border-box}
 /* puantaj */
 .datebar{display:grid;grid-template-columns:48px 1fr 48px;gap:8px;align-items:stretch;margin-bottom:10px}
 .datebar .btn{padding:0;font-size:20px}
@@ -244,7 +246,10 @@ var COLL={mjobs:'muteahhitisleri',workers:'calisanlar',teams:'ekipler',timesheet
 var S={settings:Object.assign({},DEF),mjobs:[],workers:[],teams:[],timesheet:[],jobs:[],payments:[],expenses:[],income:[],partners:[]};
 var loaded={},settingsLoaded=false,dbErr=null,readOnly=false,slow=false;
 var db=null,userApi=null,authRef=null;
-var view='home',date=today(),feedFilter='all',feedLimit=60,peopleTab='workers';
+var view='home',date=today(),feedFilter='all',feedLimit=60,peopleTab='workers',pq='';
+function fold(s){return String(s||'').toLocaleLowerCase('tr').replace(/ı/g,'i').replace(/ş/g,'s').replace(/ğ/g,'g').replace(/ü/g,'u').replace(/ö/g,'o').replace(/ç/g,'c').replace(/̇/g,'')}
+function pMatch(name){var q=fold(pq).trim();return !q||fold(name).indexOf(q)>=0}
+function searchBox(ph){return '<div class="searchbox"><input id="pq" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="'+ph+'" value="'+esc(pq)+'"></div>'}
 var chains=new Map();
 
 /* ---------- veri yazma ---------- */
@@ -427,7 +432,7 @@ function compute(){
   });
   return {mjTotal:mjTotal,mjM2:mjM2,mjMt:mjMt,W:W,T:T,wageTotal:wageTotal,teamTotal:teamTotal,exp:exp,cost:cost,cashIn:cashIn,prop:prop,incT:incT,net:net,billed:billed,yevRecv:yevRecv,cashPlain:cashPlain,
     put:putT,take:takeT,cashBal:cashIn+putT-takeT-payKasa-expKasa,
-    debtW:wageTotal-payW,debtT:teamTotal-payT,P:P};
+    payW:payW,payT:payT,debtW:wageTotal-payW,debtT:teamTotal-payT,P:P};
 }
 function pname(o){var p=plist().find(function(x){return x.id===o});return p?p.name:S.settings.p1}
 function partnerOpts(){return plist().map(function(p){return [p.id,p.name]})}
@@ -457,6 +462,11 @@ function viewHome(){
   }
   h+='<section class="hero"><div class="lbl">Kasa bakiyesi</div><div class="big '+(c.cashBal<0?'neg':'')+'">'+money(c.cashBal)+'</div>'+
      '<div class="sub">Nakit tahsilat '+money(c.cashIn)+' · Ortak sermayesi '+money(c.put)+'</div></section>';
+  var wDays=0,wCount=0;
+  Object.keys(c.W).forEach(function(k){var x=c.W[k];wDays+=x.days;if(x.earn>0||x.paid>0)wCount++});
+  h+='<div class="grid2">'+
+     tile('Toplam yevmiye',money(c.wageTotal),wCount+' kişi · '+nf.format(wDays)+' gün')+
+     tile('Ödenen yevmiye',money(c.payW),'Kalan borç '+money(c.wageTotal-c.payW))+'</div>';
   h+='<div class="grid2">'+
      tile('Net kâr / zarar',money(c.net),'Gelir − maliyet',c.net<0?'neg':'')+
      tile('Gayrimenkul',money(c.prop),'anlaşılan değer')+
@@ -550,23 +560,40 @@ function viewKisiler(){
     var ws=Object.keys(c.W).map(function(k){return c.W[k]}).sort(function(a,b){return (a.w.active==='no')-(b.w.active==='no')||String(a.w.name).localeCompare(b.w.name,'tr')});
     h+='<div class="bar"><button class="btn primary grow" data-act="addw">+ Çalışan ekle</button></div>';
     if(!ws.length)return h+'<div class="list"><div class="empty">Henüz çalışan yok. Yevmiyeli çalışanlarınızı ekleyin, puantajda listeden seçilir.</div></div>';
-    h+='<div class="list">'+ws.map(function(x){
-      var bal=x.earn-x.paid,passive=x.w.active==='no';
-      return '<button class="row" data-act="person" data-k="worker" data-id="'+esc(x.w.id)+'"><div class="main"><div class="t">'+esc(x.w.name)+(passive?' <span class="tag">Pasif</span>':'')+'</div>'+
-        '<div class="s">'+nf.format(x.days)+' gün · '+nf.format(x.ot)+' sa mesai · günlük '+money(x.w.rate)+'</div></div>'+balCell(bal)+'</button>';
-    }).join('')+'</div>';
+    h+=searchBox('Çalışan ara (isim yazın)');
+    h+='<div id="plist">'+peopleRows(ws,'worker')+'</div>';
   }else{
     var ts=Object.keys(c.T).map(function(k){return c.T[k]}).sort(function(a,b){return (a.t.active==='no')-(b.t.active==='no')||String(a.t.name).localeCompare(b.t.name,'tr')});
     h+='<div class="bar"><button class="btn primary grow" data-act="addt">+ Ekip ekle</button></div>';
     if(!ts.length)return h+'<div class="list"><div class="empty">Henüz ekip yok. İş verdiğiniz taşeron ekipleri ekleyin.</div></div>';
-    h+='<div class="list">'+ts.map(function(x){
-      var bal=x.earn-x.paid,passive=x.t.active==='no';
-      return '<button class="row" data-act="person" data-k="team" data-id="'+esc(x.t.id)+'"><div class="main"><div class="t">'+esc(x.t.name)+(passive?' <span class="tag">Pasif</span>':'')+'</div>'+
-        '<div class="s">Hakediş '+money(x.earn)+' · Ödenen '+money(x.paid)+'</div></div>'+balCell(bal)+'</button>';
-    }).join('')+'</div>';
+    h+=searchBox('Ekip ara (isim yazın)');
+    h+='<div id="plist">'+peopleRows(ts,'team')+'</div>';
   }
   return h;
 }
+/* çalışan / ekip listesi (arama süzgeçli); arama kutusuna yazdıkça yalnızca bu bölüm yenilenir */
+function peopleRows(arr,kind){
+  var f=arr.filter(function(x){return pMatch(kind==='worker'?x.w.name:x.t.name)});
+  if(!f.length)return '<div class="list"><div class="empty">"'+esc(pq.trim())+'" ile eşleşen '+(kind==='worker'?'çalışan':'ekip')+' bulunamadı.</div></div>';
+  return '<div class="list">'+f.map(function(x){
+    var bal=x.earn-x.paid;
+    if(kind==='worker'){
+      var passive=x.w.active==='no';
+      return '<button class="row" data-act="person" data-k="worker" data-id="'+esc(x.w.id)+'"><div class="main"><div class="t">'+esc(x.w.name)+(passive?' <span class="tag">Pasif</span>':'')+'</div>'+
+        '<div class="s">'+nf.format(x.days)+' gün · '+nf.format(x.ot)+' sa mesai · günlük '+money(x.w.rate)+'</div></div>'+balCell(bal)+'</button>';
+    }
+    var pt=x.t.active==='no';
+    return '<button class="row" data-act="person" data-k="team" data-id="'+esc(x.t.id)+'"><div class="main"><div class="t">'+esc(x.t.name)+(pt?' <span class="tag">Pasif</span>':'')+'</div>'+
+      '<div class="s">Hakediş '+money(x.earn)+' · Ödenen '+money(x.paid)+'</div></div>'+balCell(bal)+'</button>';
+  }).join('')+'</div>';
+}
+function refreshPeopleList(){
+  var box=$('#plist');if(!box)return;
+  var c=compute(),arr;
+  if(peopleTab==='workers'){arr=Object.keys(c.W).map(function(k){return c.W[k]}).sort(function(a,b){return (a.w.active==='no')-(b.w.active==='no')||String(a.w.name).localeCompare(b.w.name,'tr')});box.innerHTML=peopleRows(arr,'worker')}
+  else if(peopleTab==='teams'){arr=Object.keys(c.T).map(function(k){return c.T[k]}).sort(function(a,b){return (a.t.active==='no')-(b.t.active==='no')||String(a.t.name).localeCompare(b.t.name,'tr')});box.innerHTML=peopleRows(arr,'team')}
+}
+document.addEventListener('input',function(e){var t=e.target;if(t&&t.id==='pq'){pq=t.value;refreshPeopleList()}});
 function balCell(bal){
   var v=Math.round(bal*100)/100;
   if(v===0)return '<div class="amt">Ödendi</div>';
@@ -1088,7 +1115,7 @@ function doReset(){
 document.addEventListener('click',function(ev){
   var el=ev.target.closest('[data-act]');if(!el)return;
   var a=el.getAttribute('data-act'),v=el.getAttribute('data-v'),id=el.getAttribute('data-id'),t=el.getAttribute('data-t');
-  if(a==='goto'){view=v;if(v==='hareket')feedLimit=60;closeSheet();sched();window.scrollTo(0,0)}
+  if(a==='goto'){view=v;pq='';if(v==='hareket')feedLimit=60;closeSheet();sched();window.scrollTo(0,0)}
   else if(a==='closesheet'){closeSheet()}
   else if(a==='fab'){
     openSheet('Yeni kayıt',
@@ -1105,7 +1132,7 @@ document.addEventListener('click',function(ev){
   else if(a==='rec'){recForm(t,id)}
   else if(a==='filter'){feedFilter=v;feedLimit=60;sched()}
   else if(a==='more'){feedLimit+=60;sched()}
-  else if(a==='ptab'){peopleTab=v;sched()}
+  else if(a==='ptab'){peopleTab=v;pq='';sched()}
   else if(a==='addw'){if(!canWrite())return;recForm('worker')}
   else if(a==='addt'){if(!canWrite())return;recForm('team')}
   else if(a==='addmj'){if(!canWrite())return;recForm('mj')}
