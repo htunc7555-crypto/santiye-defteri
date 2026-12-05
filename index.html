@@ -246,7 +246,7 @@ function num(s){
 var DEF={p1:'Ortak 1',p2:'Ortak 2',share1:50,dayHours:9,otMult:1.5,contract:0,more:[],pinHash:'',pinSalt:''};
 var CATS=['Malzeme','Yakıt','Yemek','Ulaşım','Kira','Alet / Ekipman','Elektrik / Su','Ofis','Vergi / SGK','Diğer'];
 var COLL={mjobs:'muteahhitisleri',workers:'calisanlar',teams:'ekipler',timesheet:'puantaj',jobs:'isler',payments:'odemeler',expenses:'giderler',income:'gelirler',partners:'ortaklar',loans:'krediler',loanpays:'kredi_taksitleri'};
-var S={settings:Object.assign({},DEF),mjobs:[],workers:[],teams:[],timesheet:[],jobs:[],payments:[],expenses:[],income:[],partners:[],loans:[],loanpays:[]};
+var S={settings:Object.assign({},DEF),mjobs:[],workers:[],teams:[],timesheet:[],jobs:[],payments:[],expenses:[],income:[],partners:[],loans:[],loanpays:[],trash:[]};
 var loaded={},settingsLoaded=false,dbErr=null,readOnly=false,slow=false;
 var db=null,userApi=null,authRef=null;
 var view='home',date=today(),feedFilter='all',feedLimit=60,peopleTab='workers',pq='';
@@ -517,11 +517,41 @@ var TITLES={home:'Şantiye Defteri',puantaj:'Puantaj',hareket:'Hareketler',kisil
 
 function tile(label,val,sub,cls){return '<div class="tile"><span>'+esc(label)+'</span><b class="'+(cls||'')+'">'+esc(val)+'</b>'+(sub?'<small>'+esc(sub)+'</small>':'')+'</div>'}
 
+/* ana ekran düzeni: sıra ve gizleme bu telefonda saklanır */
+var SECS=[['kasa','Kasa bakiyesi'],['genel','Genel hesap'],['gelen','Müteahhitten gelen para'],['gayri','Gayrimenkul'],['ortak','Ortakların net alacağı'],['kredi','Krediler'],['kutular','Özet kutuları'],['hizli','Hızlı kayıt']];
+var LAY={order:[],hidden:[]};
+try{var l0=JSON.parse(localStorage.getItem('sd_layout')||'null');if(l0&&Array.isArray(l0.order)&&Array.isArray(l0.hidden))LAY=l0}catch(e){}
+function mark(k){return '<!--sec:'+k+'-->'}
+function secOrder(){
+  var all=SECS.map(function(x){return x[0]}),o=LAY.order.filter(function(k){return all.indexOf(k)>=0});
+  all.forEach(function(k){if(o.indexOf(k)<0)o.push(k)});
+  return o;
+}
+function saveLay(){try{localStorage.setItem('sd_layout',JSON.stringify(LAY))}catch(e){}}
+function arrange(html){
+  var parts=html.split(/<!--sec:(\w+)-->/),m={},out=parts[0];
+  for(var i=1;i<parts.length;i+=2)m[parts[i]]=parts[i+1];
+  secOrder().forEach(function(k){if(LAY.hidden.indexOf(k)<0&&m[k])out+='<section data-sec="'+k+'" style="margin-top:10px">'+m[k]+'</section>'});
+  return out+'<button class="btn block" data-act="layopen" style="margin-top:18px">⇅ Ekranı düzenle</button>';
+}
+function openLayout(){
+  var o=secOrder();
+  var h='<p style="color:var(--muted);margin:0 0 12px">Oklarla yerini değiştirin, istemediğinizi gizleyin. Bu düzen yalnızca bu telefonda geçerlidir.</p><div class="list">'+o.map(function(k,i){
+    var name=SECS.find(function(x){return x[0]===k})[1],off=LAY.hidden.indexOf(k)>=0;
+    return '<div class="row" style="gap:6px"><div class="main"><div class="t" style="white-space:normal'+(off?';opacity:.45':'')+'">'+name+'</div></div>'+
+      '<button class="btn sm" data-act="laymove" data-id="'+k+'" data-v="-1" aria-label="Yukarı"'+(i===0?' disabled style="opacity:.3"':'')+'>↑</button>'+
+      '<button class="btn sm" data-act="laymove" data-id="'+k+'" data-v="1" aria-label="Aşağı"'+(i===o.length-1?' disabled style="opacity:.3"':'')+'>↓</button>'+
+      '<button class="btn sm" data-act="layhide" data-id="'+k+'" style="min-width:76px">'+(off?'Göster':'Gizle')+'</button></div>';
+  }).join('')+'</div>';
+  var top=$('#sh-body').scrollTop;
+  openSheet('Ekranı düzenle',h,'<button class="btn" data-act="layreset">İlk haline dön</button><button class="btn primary" data-act="closesheet">Bitti</button>');
+  $('#sh-body').scrollTop=top;
+}
 function netBox(c){
   var r2=function(v){var x=Math.round(v*100)/100;return x===0?0:x};
   function line(l,v,sign){return '<dt>'+esc(l)+'</dt><dd>'+(sign&&r2(v)?sign+' ':'')+money(v)+'</dd>'}
   function total(l,v){return '<dt class="tot">'+esc(l)+'</dt><dd class="tot '+(r2(v)<0?'neg':'')+'">'+money(r2(v))+'</dd>'}
-  var h='<h2>Genel hesap</h2><div class="pcard" id="genel"><dl>'+
+  var h=mark('genel')+'<h2>Genel hesap</h2><div class="pcard" id="genel"><dl>'+
     line('Müteahhitten gelen nakit',c.cashPlain,'+')+line('Gayrimenkul',c.prop,'+')+line('Müteahhitten kalan alacak',c.workVal-c.cashPlain-c.prop,'+')+line('Müteahhite yazılan yevmiye',c.yevVal,'+')+
     line('Yevmiyeler',c.wageCost,'−')+line('Ekiplere',c.teamCost,'−')+line('Masraflar',c.exp,'−')+line('Kredi faizi',c.loanCost,'−')+
     total(r2(c.net)<0?'Kalan tutar (zarar)':'Kalan tutar (kâr)',c.net)+'</dl></div>';
@@ -532,8 +562,8 @@ function netBox(c){
     }).join('');
     return '<h2>'+title+(items.length?' · '+money(tot):'')+'</h2><div class="list">'+(rows||'<div class="empty">'+empty+'</div>')+'</div>';
   }
-  h+=incList('Müteahhitten gelen para',S.income.filter(function(g){return g.type!=='property'}),'Henüz gelen para yok.');
-  h+=incList('Gayrimenkul',S.income.filter(function(g){return g.type==='property'}),'Henüz gayrimenkul yok.');
+  h+=mark('gelen')+incList('Müteahhitten gelen para',S.income.filter(function(g){return g.type!=='property'}),'Henüz gelen para yok.');
+  h+=mark('gayri')+incList('Gayrimenkul',S.income.filter(function(g){return g.type==='property'}),'Henüz gayrimenkul yok.');
   var sum=0,cards='';
   plist().forEach(function(pp){
     var p=c.P[pp.id];sum+=p.total;
@@ -541,7 +571,7 @@ function netBox(c){
       line('Kâr payı (%'+nf.format(p.pct)+')',p.share)+line('Koyduğu sermaye',p.put,'+')+line('Cebinden ödediği',p.pocket,'+')+line('Çektiği',p.take,'−')+
       (p.loanOut?line('Kasaya girmeyen kredisi',p.loanOut,'−'):'')+total('Net alacağı',p.total)+'</dl></div>';
   });
-  h+='<h2>Ortakların net alacağı</h2>'+cards+'<div class="pcard"><dl>'+
+  h+=mark('ortak')+'<h2>Ortakların net alacağı</h2>'+cards+'<div class="pcard"><dl>'+
     line('Kasadaki para',c.cashBal)+line('Müteahhitten kalan alacak',c.recv,'+')+line('Gayrimenkul',c.prop,'+')+
     line('Ödenecek yevmiye ve ekip borcu',c.debtW+c.debtT,'−')+line('Kalan kredi borcu',c.loanDebt,'−')+
     total('Ortaklara kalan toplam',sum)+'</dl></div>';
@@ -571,9 +601,10 @@ function viewHome(){
   if(empty&&allLoaded()){
     h+='<section class="hint"><b>Başlamak için</b><p>Önce Kişiler sekmesinden çalışanlarınızı ve ekiplerinizi ekleyin, Ayarlar sekmesinden ortak adlarını yazın. Sonra her gün Puantaj sekmesinden günü girin.</p></section>';
   }
-  h+='<section class="hero"><div class="lbl">Kasa bakiyesi</div><div class="big '+(c.cashBal<0?'neg':'')+'">'+money(c.cashBal)+'</div>'+
+  h+=mark('kasa')+'<section class="hero"><div class="lbl">Kasa bakiyesi</div><div class="big '+(c.cashBal<0?'neg':'')+'">'+money(c.cashBal)+'</div>'+
      '<div class="sub">Nakit tahsilat '+money(c.cashIn)+' · Ortak sermayesi '+money(c.put)+(c.loanIn>0?' · Kredi '+money(c.loanIn):'')+'</div></section>';
-  h+=netBox(c)+loanBox(c);
+  h+=netBox(c)+mark('kredi')+loanBox(c);
+  h+=mark('kutular');
   var wDays=0,wCount=0;
   Object.keys(c.W).forEach(function(k){var x=c.W[k];wDays+=x.days;if(x.earn>0||x.paid>0)wCount++});
   h+='<div class="grid2">'+
@@ -592,7 +623,7 @@ function viewHome(){
     h+='<div class="grid2">'+tile('Yevmiye alacağı',money(c.billed-c.yevRecv),'müteahhitten alınacak',(c.billed-c.yevRecv)>0?'':'')+
        tile('Yazılan yevmiye',money(c.billed),'Alınan '+money(c.yevRecv))+'</div>';
   }
-  h+='<h2>Hızlı kayıt</h2><div class="actions">'+
+  h+=mark('hizli')+'<h2>Hızlı kayıt</h2><div class="actions">'+
     '<button class="act primary" data-act="goto" data-v="puantaj"><b>Puantaj gir</b><span>Bugünün listesi</span></button>'+
     '<button class="act" data-act="quick" data-t="odeme"><b>Avans / ödeme</b><span>Çalışan, ekip veya ortak</span></button>'+
     '<button class="act" data-act="quick" data-t="gider"><b>Gider</b><span>Günlük harcama</span></button>'+
@@ -600,7 +631,7 @@ function viewHome(){
     '<button class="act" data-act="quick" data-t="ortak"><b>Ortak parası</b><span>Sermaye / para çekme</span></button>'+
     '<button class="act" data-act="quick" data-t="is"><b>Ekip işi</b><span>Hakediş yaz</span></button>'+
     '<button class="act" data-act="quick" data-t="mj"><b>Müteahhit işi</b><span>m² / mt, birim fiyat</span></button></div>';
-  return h;
+  return arrange(h);
 }
 
 function mjLine(j){
@@ -777,6 +808,7 @@ function viewAyar(){
     '<button class="btn block" data-act="pinset">'+(hasPin()?'Kilit şifresini değiştir':'Kilit şifresi belirle')+'</button>'+
     '<button class="btn block" data-act="loginpwset" style="margin-top:10px">Giriş şifresini değiştir</button>'+
     '<button class="btn danger block" data-act="resetopen" style="margin-top:10px">Sıfırla (puantaj / tüm uygulama)</button></div>'+
+    backupCard()+
     '<div class="info" style="margin-top:14px"><span>Bu telefon</span><button class="btn sm" data-act="whoami">'+esc(ME?whoName(ME):'Seçilmedi')+' · Değiştir</button></div>'+
     '<button class="btn danger block" data-act="logout" style="margin-top:14px">Çıkış yap</button>'+
     '<p style="color:var(--muted);font-size:13px;margin:14px 2px">Ortağınız aynı şifreyle kendi telefonundan girer. Girilen kayıtlar iki telefonda da görünür. İnternet yokken girilen kayıtlar telefonda saklanır, bağlantı gelince otomatik eşitlenir.</p>';
@@ -785,7 +817,7 @@ function viewAyar(){
 /* ---------- çizim ---------- */
 var pendingRender=false,rafId=0;
 function sched(){if(rafId)return;rafId=requestAnimationFrame(function(){rafId=0;render()})}
-function typing(){var a=document.activeElement;return a&&$('#view').contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&!a.matches('#pdate')}
+function typing(){var a=document.activeElement;return a&&$('#view').contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&!a.matches('#pdate,#bkfile')}
 function allLoaded(){return Object.keys(COLL).every(function(k){return loaded[k]})&&settingsLoaded}
 function render(){
   var st=$('#top');
@@ -859,8 +891,100 @@ function openForm(cfg){
     var b=$('#f_del');
     if(!delArmed){delArmed=true;b.textContent='Emin misiniz? Tekrar dokunun';setTimeout(function(){delArmed=false;if(b&&b.isConnected)b.textContent='Sil'},4000);return}
     if(!canWrite())return;
-    guard(!!(cfg.exDate&&cfg.exDate<today()),function(){if(cfg.del.run)cfg.del.run();else ddel(cfg.del.coll,cfg.del.id);closeSheet();toast('Silindi');if(cfg.onDone)cfg.onDone()});
+    guard(!!(cfg.exDate&&cfg.exDate<today()),function(){if(cfg.del.run)cfg.del.run();else trashDelete(cfg.del.coll,cfg.del.id);closeSheet();toast('Silindi');if(cfg.onDone)cfg.onDone()});
   }}
+}
+
+/* ---------- çöp kutusu ---------- */
+var TRASH='cop_kutusu';
+function copy(o){var x=JSON.parse(JSON.stringify(o));delete x.id;return x}
+function toTrash(label,sub,docs,entries){
+  dput(TRASH,newId(TRASH),{at:Date.now(),who:ME||'',label:label,sub:sub||'',docs:docs||[],entries:entries||[]});
+}
+function snapDoc(key,x){return {k:key,id:x.id,data:copy(x)}}
+function trashDelete(coll,id){
+  var key=REV[coll],x=key&&S[key].find(function(r){return r.id===id});
+  if(x){
+    var it=feedItems().find(function(i){return i.id===id});
+    var label=it?it.title:(x.name||'Kayıt');
+    var sub=it?trDate(it.date)+' · '+it.tag+' · '+money(Math.abs(it.amt)):(key==='teams'?'Ekip':'Çalışan');
+    toTrash(label,sub,[snapDoc(key,x)]);
+  }
+  return ddel(coll,id);
+}
+function trashList(){return S.trash.slice().sort(function(a,b){return b.at-a.at})}
+function openTrash(){
+  var l=trashList();
+  var h=l.length?'<div class="list">'+l.map(function(t){
+    var d=new Date(t.at);
+    return '<div class="row" style="display:block"><div class="t" style="white-space:normal">'+esc(t.label)+'</div><div class="s" style="white-space:normal">'+esc(t.sub)+'</div>'+
+      '<div class="s">'+(t.who?esc(whoName(t.who))+' · ':'')+'silindi: '+trDate(iso(d))+' '+pad(d.getHours())+':'+pad(d.getMinutes())+'</div>'+
+      '<div class="bar" style="margin:8px 0 0"><button class="btn sm primary grow" data-act="trback" data-id="'+esc(t.id)+'">Geri al</button><button class="btn sm danger" data-act="trkill" data-id="'+esc(t.id)+'">Kalıcı sil</button></div></div>';
+  }).join('')+'</div>':'<div class="list"><div class="empty">Çöp kutusu boş.</div></div>';
+  openSheet('Çöp kutusu',h,'<button class="btn" data-act="closesheet">Kapat</button>'+(l.length?'<button class="btn danger" data-act="trempty">Çöpü boşalt</button>':''));
+}
+function dayById(dt,site){
+  var d=S.timesheet.find(function(x){return x.id===dt});
+  if(!d){d={id:dt,date:dt,site:site||'',entries:{}};S.timesheet.push(d)}
+  if(!d.entries)d.entries={};
+  return d;
+}
+function trashRestore(id){
+  var t=S.trash.find(function(x){return x.id===id});if(!t||!canWrite())return;
+  var docs=t.docs||[],ents=t.entries||[];
+  var orphan=docs.some(function(r){return r.k==='loanpays'&&!S.loans.some(function(l){return l.id===r.data.loan})&&!docs.some(function(o){return o.k==='loans'&&o.id===r.data.loan})});
+  if(orphan){toast('Önce bu taksidin kredisini geri alın.',true);return}
+  var clash=ents.some(function(e){var d=S.timesheet.find(function(x){return x.id===e.dt});return d&&d.entries&&d.entries[e.wid]});
+  if(clash){toast('Bu tarihte bu çalışanın yeni puantajı var. Önce onu silin.',true);return}
+  guard(true,function(){
+    docs.forEach(function(r){if(COLL[r.k])dput(COLL[r.k],r.id,r.data)});
+    ents.forEach(function(e){var d=dayById(e.dt,e.site);d.entries[e.wid]=e.e;persistDay(d)});
+    ddel(TRASH,id);S.trash=S.trash.filter(function(x){return x.id!==id});
+    openTrash();toast('Geri alındı');sched();
+  });
+}
+function trashKill(ids,msg){
+  if(!canWrite()||!confirm(msg))return;
+  guard(true,function(){
+    batchDel(ids.map(function(i){return TRASH+'/'+i})).catch(fail);
+    S.trash=S.trash.filter(function(x){return ids.indexOf(x.id)<0});
+    openTrash();toast('Kalıcı olarak silindi');sched();
+  });
+}
+
+/* ---------- depolama / yedek ---------- */
+var KEYS=Object.keys(COLL);
+function backupCard(){
+  var n=KEYS.reduce(function(a,k){return a+S[k].length},0);
+  return '<div class="card" style="margin-top:14px"><h3 style="margin:0 0 6px;font-size:16px;font-weight:600">Depolama ve çöp kutusu</h3>'+
+    '<p style="color:var(--muted);font-size:13px;margin:0 0 12px">Açık projede '+nf.format(n)+' kayıt var. Yedek yalnızca açık projeyi kapsar; ara ara alıp telefonda saklayın.</p>'+
+    '<button class="btn block" data-act="tropen">🗑 Çöp kutusu ('+S.trash.length+')</button>'+
+    '<button class="btn block" data-act="bkget" style="margin-top:10px">Yedek al (dosya)</button>'+
+    '<label class="btn block" style="margin-top:10px;display:flex;align-items:center;justify-content:center;cursor:pointer">Yedekten geri yükle<input type="file" id="bkfile" accept=".json,application/json" hidden></label></div>';
+}
+function backupGet(){
+  if(!allLoaded()){toast('Veriler henüz yüklenmedi.',true);return}
+  var data={};KEYS.forEach(function(k){data[k]=S[k]});
+  var txt=JSON.stringify({app:'santiye-defteri',project:projName(),date:today(),data:data});
+  var name='santiye-yedek-'+today()+'.json';
+  function dl(){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();a.remove();toast('Yedek indirildi')}
+  var f=null;try{f=new File([txt],name,{type:'application/json'})}catch(e){}
+  if(f&&navigator.canShare&&navigator.canShare({files:[f]})){navigator.share({files:[f]}).catch(function(e){if(!e||e.name!=='AbortError')dl()})}else dl();
+}
+function backupLoad(file){
+  if(!canWrite())return;
+  if(!allLoaded()){toast('Veriler henüz yüklenmedi.',true);return}
+  file.text().then(function(txt){
+    var b=null;try{b=JSON.parse(txt)}catch(e){}
+    if(!b||b.app!=='santiye-defteri'||!b.data){toast('Bu dosya bir Şantiye Defteri yedeği değil.',true);return}
+    var add=[];
+    KEYS.forEach(function(k){(Array.isArray(b.data[k])?b.data[k]:[]).forEach(function(x){
+      if(x&&typeof x.id==='string'&&/^[^\/]+$/.test(x.id)&&!S[k].some(function(r){return r.id===x.id}))add.push({k:k,id:x.id,data:copy(x)});
+    })});
+    if(!add.length){toast('Eksik kayıt yok, hepsi zaten duruyor.');return}
+    if(!confirm('"'+b.project+'" yedeğinden ('+trDate(b.date)+') '+add.length+' eksik kayıt, açık olan "'+projName()+'" projesine eklenecek. Devam edilsin mi?'))return;
+    guard(true,function(){add.forEach(function(r){dput(COLL[r.k],r.id,r.data)});toast(add.length+' kayıt geri yüklendi');sched()});
+  });
 }
 
 /* kayıt türleri */
@@ -917,7 +1041,10 @@ function recForm(type,id,preset){
   }else if(type==='kredi'){
     cfg.title=ex?'Krediyi düzenle':'Kredi ekle';
     cfg.values=Object.assign({who:'p1',tokasa:'yes'},base,{amount:base.amount!=null?String(base.amount):'',monthly:base.monthly!=null?String(base.monthly):'',count:+base.count>0?String(base.count):''});
-    if(ex)cfg.del={run:function(){S.loanpays.filter(function(p){return p.loan===id}).forEach(function(p){ddel(COLL.loanpays,p.id)});ddel(coll,id)}};
+    if(ex)cfg.del={run:function(){
+      var ps=S.loanpays.filter(function(p){return p.loan===id});
+      toTrash(whoName(ex.who)+' · Kredi',money(ex.amount)+(ps.length?' · '+ps.length+' taksit ödemesiyle':''),[snapDoc('loans',ex)].concat(ps.map(function(p){return snapDoc('loanpays',p)})));
+      ps.forEach(function(p){ddel(COLL.loanpays,p.id)});ddel(coll,id)}};
     cfg.fields=function(){return [{k:'date',label:'Kredinin çekildiği tarih',type:'date'},{k:'who',label:'Kim çekti',type:'select',opts:partnerOpts()},
       {k:'bank',label:'Banka / açıklama (isteğe bağlı)'},{k:'amount',label:'Çekilen kredi (₺)',type:'money'},{k:'monthly',label:'Aylık taksit (₺)',type:'money'},
       {k:'count',label:'Taksit sayısı (ay)',type:'number',hint:'Yazarsanız kalan borç faiziyle hesaplanır. Boş bırakırsanız çekilen tutar üzerinden hesaplanır.'},
@@ -1084,7 +1211,9 @@ function openEntryForm(wid,dt){
   var emp=function(x){return !String(x==null?'':x).trim()};
   var cfg={title:'Puantaj kaydını düzenle',exDate:dt,onDone:function(){openWorkerRecs(wid)},
     values:{date:dt,d:String(+e0.d||0),o:(+e0.o>0?String(+e0.o):''),r:String(+e0.r||0)},
-    del:{run:function(){var dy=S.timesheet.find(function(d){return d.id===dt});if(dy&&dy.entries){delete dy.entries[wid];persistDay(dy)}}},
+    del:{run:function(){var dy=S.timesheet.find(function(d){return d.id===dt});if(dy&&dy.entries&&dy.entries[wid]){
+      var en=dy.entries[wid];toTrash((en.n||'Çalışan')+' · puantaj',trDate(dt)+' · '+nf.format(+en.d||0)+' gün',[],[{dt:dt,site:dy.site||'',wid:wid,e:JSON.parse(JSON.stringify(en))}]);
+      delete dy.entries[wid];persistDay(dy)}}},
     fields:function(){return [{k:'date',label:'Tarih',type:'date'},
       {k:'d',label:'Gün sayısı',type:'number',hint:'Eski toplu yevmiye ise toplam gün sayısı burada yazar; istediğiniz gibi değiştirin.'},
       {k:'o',label:'Mesai (saat, isteğe bağlı)',type:'number'},
@@ -1120,7 +1249,7 @@ function openWorkerDelete(id){
   var tot=pays.reduce(function(a2,p){return a2+(+p.amount||0)},0);
   var h='<p style="margin:0 0 10px"><b>'+esc(w.name)+'</b> tamamen silinecek.</p>'+
     '<div class="pcard"><dl><dt>Puantaj kaydı</dt><dd>'+days+' gün</dd><dt>Ödeme / avans kaydı</dt><dd>'+pays.length+' adet'+(pays.length?' · '+money(tot):'')+'</dd></dl></div>'+
-    '<p style="color:var(--muted);margin:12px 0 0">Çalışan, tüm puantaj kayıtları ve ödemeleri silinir; kasa ve hesaplardan da düşer. Bu işlem geri alınamaz.</p>';
+    '<p style="color:var(--muted);margin:12px 0 0">Çalışan, tüm puantaj kayıtları ve ödemeleri silinir; kasa ve hesaplardan da düşer. Çöp kutusundan geri alabilirsiniz.</p>';
   openSheet('Çalışanı sil',h,'<button class="btn" data-act="closesheet">Vazgeç</button><button class="btn danger" data-act="wdelgo" data-id="'+esc(id)+'">Tamamen sil</button>');
 }
 function doWorkerDelete(id){
@@ -1128,6 +1257,9 @@ function doWorkerDelete(id){
   var w=S.workers.find(function(x){return x.id===id});if(!w){closeSheet();return}
   var nm=w.name;
   guard(true,function(){
+    var tp=S.payments.filter(function(p){return p.ref===id&&p.kind!=='team'}),te=[];
+    S.timesheet.forEach(function(d){if(d.entries&&d.entries[id])te.push({dt:d.id,site:d.site||'',wid:id,e:JSON.parse(JSON.stringify(d.entries[id]))})});
+    toTrash(nm,'Çalışan · '+te.length+' gün puantaj, '+tp.length+' ödeme',[snapDoc('workers',w)].concat(tp.map(function(p){return snapDoc('payments',p)})),te);
     S.timesheet.slice().forEach(function(d){
       if(d.entries&&d.entries[id]){delete d.entries[id];persistDay(d)}
     });
@@ -1206,7 +1338,7 @@ function openReset(){
   if(!canWrite())return;
   if(!hasPin()){toast('Önce kilit şifresi belirleyin.',true);return}
   openSheet('Sıfırla',
-    '<p style="color:var(--muted);margin:0 0 12px">Yalnızca açık olan proje (<b>'+esc(projName())+'</b>) etkilenir. Seçtiğiniz kısım silinir. Bu işlem geri alınamaz.</p>'+
+    '<p style="color:var(--muted);margin:0 0 12px">Yalnızca açık olan proje (<b>'+esc(projName())+'</b>) etkilenir. Seçtiğiniz kısım silinir. Sıfırlananlar çöp kutusuna gitmez, geri alınamaz.</p>'+
     '<label class="fld"><span>Ne sıfırlansın?</span><select id="r_mode">'+
     '<option value="all">Tüm kayıtlar (proje bitti, baştan başla)</option>'+
     '<option value="allx">Tüm kayıtlar + çalışan ve ekip listeleri</option>'+
@@ -1251,6 +1383,15 @@ document.addEventListener('click',function(ev){
   if(a==='goto'){view=v;pq='';if(v==='hareket')feedLimit=60;closeSheet();sched();window.scrollTo(0,0)}
   else if(a==='closesheet'){closeSheet()}
   else if(a==='projects'){openProjects()}
+  else if(a==='tropen'){openTrash()}
+  else if(a==='trback'){trashRestore(id)}
+  else if(a==='trkill'){trashKill([id],'Bu kayıt kalıcı olarak silinsin mi? Geri alınamaz.')}
+  else if(a==='trempty'){trashKill(S.trash.map(function(x){return x.id}),'Çöp kutusundaki her şey kalıcı olarak silinsin mi?')}
+  else if(a==='bkget'){backupGet()}
+  else if(a==='layopen'){$('#sh-body').scrollTop=0;openLayout()}
+  else if(a==='laymove'){var lo=secOrder(),i1=lo.indexOf(id),i2=i1+Number(v);if(i2>=0&&i2<lo.length){lo[i1]=lo[i2];lo[i2]=id;LAY.order=lo;saveLay();openLayout();sched()}}
+  else if(a==='layhide'){var hi=LAY.hidden.indexOf(id);if(hi>=0)LAY.hidden.splice(hi,1);else LAY.hidden.push(id);saveLay();openLayout();sched()}
+  else if(a==='layreset'){LAY={order:[],hidden:[]};saveLay();openLayout();sched()}
   else if(a==='projgo'){if(id===PID)closeSheet();else goProj(id||'')}
   else if(a==='projadd'){addProj()}
   else if(a==='projrename'){renameProj()}
@@ -1376,7 +1517,8 @@ document.addEventListener('click',function(ev){
 });
 document.addEventListener('change',function(ev){
   var t=ev.target;
-  if(t.id==='pdate'&&t.value){date=t.value;sched()}
+  if(t.id==='bkfile'){if(t.files&&t.files[0])backupLoad(t.files[0]);t.value=''}
+  else if(t.id==='pdate'&&t.value){date=t.value;sched()}
   else if(t.id==='r_mode'){var rw=document.getElementById('r_datewrap');if(rw)rw.hidden=(t.value==='all'||t.value==='allx')}
   else if(t.classList&&t.classList.contains('brate')){
     var bv=num(t.value);
@@ -1432,6 +1574,9 @@ async function init(){
         loaded[key]=true;sched();
       },function(e){dbErr=(e&&e.code)||'err';loaded[key]=true;sched()});
     });
+    db.collection(cn(TRASH)).onSnapshot(function(snap){
+      S.trash=snap.docs.map(function(d){return Object.assign({id:d.id},clone(d.data()||{}))});sched();
+    },function(){});
     db.doc('ayarlar/projeler').onSnapshot(function(s){
       var d=s.exists?clone(s.data()):{};
       PROJ={first:d.first||'',list:Array.isArray(d.list)?d.list:[]};projLoaded=true;sched();
