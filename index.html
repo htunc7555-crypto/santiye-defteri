@@ -40,6 +40,9 @@ button{cursor:pointer;border:0;background:none;touch-action:manipulation}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .num,.big,dd,.amt,.tile b{font-variant-numeric:tabular-nums}
 #app{max-width:560px;margin:0 auto}
+#projbtn{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin-top:12px;background:var(--accent);border-color:var(--accent);color:var(--accent-ink);text-align:left}
+#projbtn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#projbtn small{font-weight:500;white-space:nowrap}
 #top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding:16px 0 12px}
 #top h1{margin:0;font-family:var(--display);font-weight:700;font-size:28px;line-height:1.05;letter-spacing:.01em;text-transform:uppercase}
 #top .date{color:var(--muted);font-size:13px;margin-top:2px}
@@ -194,7 +197,7 @@ body.hasbar #toast{bottom:calc(144px + env(safe-area-inset-bottom,0px))}
 #pin .btns .btn{flex:1}
 </style>
 
-<div id="app"><header id="top"></header><main id="view"></main></div>
+<div id="app"><button id="projbtn" class="btn block" data-act="projects"></button><header id="top"></header><main id="view"></main></div>
 <button id="fab" data-act="fab" aria-label="Yeni kayıt" hidden>+</button>
 <nav id="nav" aria-label="Bölümler"><div class="in"></div></nav>
 <div id="sheet" hidden>
@@ -251,6 +254,44 @@ function fold(s){return String(s||'').toLocaleLowerCase('tr').replace(/ı/g,'i')
 function pMatch(name){var q=fold(pq).trim();return !q||fold(name).indexOf(q)>=0}
 function searchBox(ph){return '<div class="searchbox"><input id="pq" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="'+ph+'" value="'+esc(pq)+'"></div>'}
 var chains=new Map();
+/* projeler: ilk proje eski koleksiyonlarda durur, diğerleri kendi ön ekli koleksiyonlarında */
+var PID='',PROJ={first:'',list:[]},projLoaded=false;
+try{var pj0=localStorage.getItem('sd_proj')||'';PID=/^[A-Za-z0-9]+$/.test(pj0)?pj0:''}catch(e){}
+var CK=PID?'contract_'+PID:'contract';
+function cn(c){return PID&&c!=='ayarlar'?'proje_'+PID+'_'+c:c}
+function cpath(p){var i=p.indexOf('/');return cn(p.slice(0,i))+p.slice(i)}
+function projList(){return [{id:'',name:PROJ.first||'1. Proje'}].concat(PROJ.list)}
+function projName(){var x=projList().find(function(p){return p.id===PID});return x?x.name:'Proje'}
+function goProj(id){try{localStorage.setItem('sd_proj',id)}catch(e){toast('Bu telefonda proje değiştirilemiyor.',true);return}location.reload()}
+function openProjects(){
+  var h='<div class="list">'+projList().map(function(p){
+    return '<button class="row" data-act="projgo" data-id="'+esc(p.id)+'"><div class="main"><div class="t">'+esc(p.name)+'</div></div>'+(p.id===PID?'<span class="tag in">Açık</span>':'')+'</button>';
+  }).join('')+'</div>'+
+  '<label class="fld" style="margin-top:16px"><span>Yeni proje: şantiye adı</span><input id="pj_new" type="text" maxlength="40" autocomplete="off"></label>'+
+  '<button class="btn primary block" data-act="projadd">+ Sıfırdan yeni proje aç</button>'+
+  '<label class="fld" style="margin-top:20px"><span>Açık projenin şantiye adı</span><input id="pj_name" type="text" maxlength="40" autocomplete="off" value="'+esc(projName())+'"></label>'+
+  '<button class="btn block" data-act="projrename">Adı kaydet</button><p class="err" id="pj_err"></p>';
+  openSheet('Projeler / şantiyeler',h,'');
+}
+function saveProj(np){PROJ=np;return db.doc('ayarlar/projeler').set(np).catch(fail)}
+function addProj(){
+  var n=$('#pj_new').value.trim(),er=$('#pj_err');
+  if(!n){er.textContent='Şantiye adını yazın.';return}
+  if(!projLoaded){er.textContent='Proje listesi henüz yüklenmedi, biraz bekleyin.';return}
+  if(projList().some(function(p){return normName(p.name)===normName(n)})){er.textContent='Bu isimde proje zaten var.';return}
+  if(!canWrite())return;
+  var id=db.collection('ayarlar').doc().id;
+  saveProj({first:PROJ.first,list:PROJ.list.concat([{id:id,name:n}])});
+  goProj(id);
+}
+function renameProj(){
+  var n=$('#pj_name').value.trim(),er=$('#pj_err');
+  if(!n){er.textContent='Şantiye adını yazın.';return}
+  if(!projLoaded){er.textContent='Proje listesi henüz yüklenmedi, biraz bekleyin.';return}
+  if(!canWrite())return;
+  saveProj({first:PID?PROJ.first:n,list:PROJ.list.map(function(p){return p.id===PID?{id:p.id,name:n}:p})});
+  closeSheet();toast('Şantiye adı kaydedildi');sched();
+}
 
 /* ---------- veri yazma ---------- */
 function toast(msg,bad){var t=$('#toast');t.textContent=msg;t.className=bad?'bad':'';t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(function(){t.hidden=true},2600)}
@@ -267,10 +308,10 @@ function canWrite(){
 }
 function enqueue(path,fn){return Promise.resolve().then(fn)}
 var ME=null,SEEN=0,askedWho=false;
-var REV={};Object.keys(COLL).forEach(function(k){REV[COLL[k]]=k});
-try{var m0=localStorage.getItem('sd_me');ME=/^p\d+$/.test(m0||'')?m0:null;SEEN=+localStorage.getItem('sd_seen')||0}catch(e){}
-function saveMe(v){ME=v;SEEN=0;try{localStorage.setItem('sd_me',v);localStorage.setItem('sd_seen','0')}catch(e){}}
-function saveSeen(ts){SEEN=ts;try{localStorage.setItem('sd_seen',String(ts))}catch(e){}}
+var REV={};function PID_KEY(){return PID?'_'+PID:''}Object.keys(COLL).forEach(function(k){REV[COLL[k]]=k});
+try{var m0=localStorage.getItem('sd_me');ME=/^p\d+$/.test(m0||'')?m0:null;SEEN=+localStorage.getItem('sd_seen'+PID_KEY())||0}catch(e){}
+function saveMe(v){ME=v;SEEN=0;try{localStorage.setItem('sd_me',v);localStorage.setItem('sd_seen'+PID_KEY(),'0')}catch(e){}}
+function saveSeen(ts){SEEN=ts;try{localStorage.setItem('sd_seen'+PID_KEY(),String(ts))}catch(e){}}
 
 /* ---------- ortaklar (1. ve 2. ortak + eklenenler) ---------- */
 function moreList(){var m=S.settings&&S.settings.more;return Array.isArray(m)?m.filter(function(x){return x&&x.id}):[]}
@@ -288,9 +329,9 @@ function stamp(coll,id,data){
   if(cr)o.cr=cr;else delete o.cr;
   return o;
 }
-function dput(coll,id,data){data=stamp(coll,id,data);return enqueue(coll+'/'+id,function(){return db.doc(coll+'/'+id).set(data)}).catch(fail)}
-function ddel(coll,id){return enqueue(coll+'/'+id,function(){return db.doc(coll+'/'+id).delete()}).catch(fail)}
-function newId(coll){return db.collection(coll).doc().id}
+function dput(coll,id,data){data=stamp(coll,id,data);return enqueue(coll+'/'+id,function(){return db.doc(cn(coll)+'/'+id).set(data)}).catch(fail)}
+function ddel(coll,id){return enqueue(coll+'/'+id,function(){return db.doc(cn(coll)+'/'+id).delete()}).catch(fail)}
+function newId(coll){return db.collection(cn(coll)).doc().id}
 
 /* ---------- kilit şifresi (geçmiş işlemler ve sıfırlama) ---------- */
 var unlockedUntil=0,pinCb=null;
@@ -323,7 +364,7 @@ function pinOk(){
 function pinCancel(){pinCb=null;$('#pin').hidden=true;sched()}
 function batchDel(paths){
   var chunks=[];for(var i=0;i<paths.length;i+=400)chunks.push(paths.slice(i,i+400));
-  return Promise.all(chunks.map(function(ch){var b=db.batch();ch.forEach(function(p){b.delete(db.doc(p))});return b.commit()}));
+  return Promise.all(chunks.map(function(ch){var b=db.batch();ch.forEach(function(p){b.delete(db.doc(cpath(p)))});return b.commit()}));
 }
 
 /* ---------- değişiklik bildirimi ---------- */
@@ -444,7 +485,7 @@ function compute(){
   var wageCost=0,teamCost=0,debtW=0,debtT=0;
   Object.keys(W).forEach(function(i){var x=W[i];wageCost+=Math.max(x.earn,x.paid);debtW+=Math.max(0,x.earn-x.paid)});
   Object.keys(T).forEach(function(i){var x=T[i];teamCost+=Math.max(x.earn,x.paid);debtT+=Math.max(0,x.earn-x.paid)});
-  var workVal=Math.max((+st.contract||0)+mjTotal,cashPlain+prop),yevVal=Math.max(billed,yevRecv);
+  var workVal=Math.max((+st[CK]||0)+mjTotal,cashPlain+prop),yevVal=Math.max(billed,yevRecv);
   var cost=wageCost+teamCost+exp+loanCost,incT=workVal+yevVal,net=incT-cost;
   var recv=incT-cashIn-prop;
   var P={};
@@ -481,9 +522,18 @@ function netBox(c){
   function line(l,v,sign){return '<dt>'+esc(l)+'</dt><dd>'+(sign&&r2(v)?sign+' ':'')+money(v)+'</dd>'}
   function total(l,v){return '<dt class="tot">'+esc(l)+'</dt><dd class="tot '+(r2(v)<0?'neg':'')+'">'+money(r2(v))+'</dd>'}
   var h='<h2>Genel hesap</h2><div class="pcard" id="genel"><dl>'+
-    line('Yapılan iş (müteahhit)',c.workVal,'+')+line('Müteahhite yazılan yevmiye',c.yevVal,'+')+
+    line('Müteahhitten gelen nakit',c.cashPlain,'+')+line('Gayrimenkul',c.prop,'+')+line('Müteahhitten kalan alacak',c.workVal-c.cashPlain-c.prop,'+')+line('Müteahhite yazılan yevmiye',c.yevVal,'+')+
     line('Yevmiyeler',c.wageCost,'−')+line('Ekiplere',c.teamCost,'−')+line('Masraflar',c.exp,'−')+line('Kredi faizi',c.loanCost,'−')+
     total(r2(c.net)<0?'Kalan tutar (zarar)':'Kalan tutar (kâr)',c.net)+'</dl></div>';
+  function incList(title,items,empty){
+    var tot=0,rows=items.slice().sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:(b.ts||0)-(a.ts||0)}).map(function(g){
+      tot+=+g.amount||0;
+      return '<button class="row" data-act="rec" data-t="gelir" data-id="'+esc(g.id)+'"><div class="main"><div class="t">'+esc(g.desc||g.note||title)+'</div><div class="s">'+trDate(g.date)+(g.type==='yev'?' · Yevmiye bedeli':'')+'</div></div><div class="amt">'+money(g.amount)+'</div></button>';
+    }).join('');
+    return '<h2>'+title+(items.length?' · '+money(tot):'')+'</h2><div class="list">'+(rows||'<div class="empty">'+empty+'</div>')+'</div>';
+  }
+  h+=incList('Müteahhitten gelen para',S.income.filter(function(g){return g.type!=='property'}),'Henüz gelen para yok.');
+  h+=incList('Gayrimenkul',S.income.filter(function(g){return g.type==='property'}),'Henüz gayrimenkul yok.');
   var sum=0,cards='';
   plist().forEach(function(pp){
     var p=c.P[pp.id];sum+=p.total;
@@ -534,7 +584,7 @@ function viewHome(){
      tile('Gayrimenkul',money(c.prop),'anlaşılan değer')+
      tile('Ödenmemiş borç',money(c.debtW+c.debtT),'Çalışan '+money(c.debtW)+' · Ekip '+money(c.debtT))+
      tile('Toplam maliyet',money(c.cost),'Gider '+money(c.exp)+(c.loanCost>0?' · Kredi faizi '+money(c.loanCost):''))+'</div>';
-  var ctAll=(+S.settings.contract||0)+c.mjTotal;
+  var ctAll=(+S.settings[CK]||0)+c.mjTotal;
   if(ctAll>0){
     h+='<div class="grid2">'+tile('Müteahhit iş bedeli',money(ctAll),c.mjTotal>0?(S.mjobs.length+' iş · '+nf.format(c.mjM2)+' m² · '+nf.format(c.mjMt)+' mt'):'sözleşme bedeli')+tile('Kalan alacak',money(ctAll-(c.cashPlain+c.prop)),'nakit + gayrimenkul düşüldü')+'</div>';
   }
@@ -720,7 +770,7 @@ function viewAyar(){
     '<button class="btn block" data-act="addpartner" style="margin-bottom:12px">+ Ortak ekle</button>'+
     '<label class="fld"><span>Günlük normal çalışma saati</span><input id="s_hours" type="text" inputmode="decimal" value="'+esc(s.dayHours)+'"><small>Mesai saat ücreti = günlük yevmiye ÷ bu saat × katsayı</small></label>'+
     '<label class="fld"><span>Mesai katsayısı</span><input id="s_ot" type="text" inputmode="decimal" value="'+esc(s.otMult)+'"></label>'+
-    '<label class="fld"><span>Müteahhit sözleşme bedeli (₺, isteğe bağlı)</span><input id="s_contract" type="text" inputmode="decimal" value="'+esc(s.contract)+'"><small>Girerseniz Özet sayfasında kalan alacak görünür.</small></label>'+
+    '<label class="fld"><span>Müteahhit sözleşme bedeli (₺, isteğe bağlı)</span><input id="s_contract" type="text" inputmode="decimal" value="'+esc(s[CK]||0)+'"><small>Girerseniz Özet sayfasında kalan alacak görünür.</small></label>'+
     '<p class="err" id="s_err"></p><button class="btn primary block" data-act="savesettings">Kaydet</button></div>'+
     '<div class="card" style="margin-top:14px"><h3 style="margin:0 0 6px;font-size:16px;font-weight:600">Kilit ve sıfırlama</h3>'+
     '<p style="color:var(--muted);font-size:13px;margin:0 0 12px">'+(hasPin()?'Kilit şifresi belirlendi. Geçmiş tarihli kayıt işlemlerinde ve sıfırlamada bu şifre sorulur.':'Kilit şifresi yok. Belirlerseniz geçmiş tarihli kayıt işlemlerinde ve sıfırlamada şifre sorulur.')+'</p>'+
@@ -745,6 +795,7 @@ function render(){
   else if(readOnly){cls+=' off';txt='Salt okunur'}
   else if(!allLoaded()){cls+=' wait';txt=slow?'Bağlanamadı, bekleniyor':'Bağlanıyor'}
   st.innerHTML='<div class="brand">'+LOGO+'<div><small>Hakan Tunç İnşaat</small><h1>'+TITLES[view]+'</h1><div class="date">'+weekday(today()).replace(/^./,function(c){return c.toLocaleUpperCase('tr')})+', '+trDate(today())+'</div></div></div><div class="'+cls+'"><i></i>'+txt+'</div>';
+  $('#projbtn').innerHTML='<span>Şantiye: '+esc(projName())+'</span><small>Proje değiştir ▾</small>';
   var nav=$('#nav .in');
   nav.innerHTML=NAV.map(function(n){return '<button class="'+(view===n[0]?'on':'')+'" data-act="goto" data-v="'+n[0]+'" aria-label="'+n[1]+'"><svg viewBox="0 0 24 24" aria-hidden="true">'+ICONS[n[0]]+'</svg>'+n[1]+'</button>'}).join('');
   $('#fab').hidden=!(view==='hareket');
@@ -1155,7 +1206,7 @@ function openReset(){
   if(!canWrite())return;
   if(!hasPin()){toast('Önce kilit şifresi belirleyin.',true);return}
   openSheet('Sıfırla',
-    '<p style="color:var(--muted);margin:0 0 12px">Seçtiğiniz kısım silinir. Bu işlem geri alınamaz.</p>'+
+    '<p style="color:var(--muted);margin:0 0 12px">Yalnızca açık olan proje (<b>'+esc(projName())+'</b>) etkilenir. Seçtiğiniz kısım silinir. Bu işlem geri alınamaz.</p>'+
     '<label class="fld"><span>Ne sıfırlansın?</span><select id="r_mode">'+
     '<option value="all">Tüm kayıtlar (proje bitti, baştan başla)</option>'+
     '<option value="allx">Tüm kayıtlar + çalışan ve ekip listeleri</option>'+
@@ -1172,7 +1223,7 @@ function doReset(){
     ['timesheet','payments','expenses','income','partners','jobs','mjobs','loans','loanpays'].concat(mode==='allx'?['workers','teams']:[]).forEach(function(k){
       S[k].forEach(function(x){paths.push(COLL[k]+'/'+x.id)});
     });
-    if(!paths.length&&!(+S.settings.contract>0)){er.textContent='Silinecek kayıt yok.';return}
+    if(!paths.length&&!(+S.settings[CK]>0)){er.textContent='Silinecek kayıt yok.';return}
     what='Tüm kayıtlar'+(mode==='allx'?', çalışan ve ekip listeleri dahil,':'')+' ('+paths.length+' kayıt) silinecek.';
   }else{
     if(!cut){er.textContent='Tarih seçin.';return}
@@ -1186,7 +1237,7 @@ function doReset(){
   askPin((full?'Tüm kayıtlar silinecek. ':'')+'Sıfırlamak için kilit şifresini girin.',function(){
     if(!canWrite())return;
     batchDel(paths).then(function(){
-      if(full&&+S.settings.contract>0){var ns=Object.assign({},S.settings,{contract:0});S.settings=ns;dput('ayarlar','main',ns)}
+      if(full&&+S.settings[CK]>0){var ns=Object.assign({},S.settings);ns[CK]=0;S.settings=ns;dput('ayarlar','main',ns)}
       closeSheet();toast('Sıfırlandı');sched();
     }).catch(fail);
   },true);
@@ -1199,6 +1250,10 @@ document.addEventListener('click',function(ev){
   var af=document.activeElement;if(af&&af.id==='pq')af.blur();
   if(a==='goto'){view=v;pq='';if(v==='hareket')feedLimit=60;closeSheet();sched();window.scrollTo(0,0)}
   else if(a==='closesheet'){closeSheet()}
+  else if(a==='projects'){openProjects()}
+  else if(a==='projgo'){if(id===PID)closeSheet();else goProj(id||'')}
+  else if(a==='projadd'){addProj()}
+  else if(a==='projrename'){renameProj()}
   else if(a==='fab'){
     openSheet('Yeni kayıt',
       '<div class="actions">'+
@@ -1283,6 +1338,7 @@ document.addEventListener('click',function(ev){
       }});
   }
   else if(a==='delpartner'){
+    if(PROJ.list.length){toast('Birden fazla proje varken ortak silinemez.',true);return}
     var used=S.partners.some(function(p){return p.partner===id})||S.payments.some(function(p){return p.payer===id})||S.expenses.some(function(g){return g.payer===id})||S.loans.some(function(l){return l.who===id})||S.loanpays.some(function(p){return p.payer===id});
     if(used){toast('Bu ortağın kayıtları var, silinemez.',true);return}
     if(!canWrite())return;
@@ -1314,7 +1370,7 @@ document.addEventListener('click',function(ev){
     if(bad){err.textContent='Ortakların kâr payı 0 ile 100 arasında olmalı.';return}
     if(sum2>100){err.textContent='Kâr payları toplamı 100 değerini geçemez.';return}
     if(!canWrite())return;
-    var ns={p1:g('s_p1').trim()||DEF.p1,p2:g('s_p2').trim()||DEF.p2,share1:sh,dayHours:hr,otMult:ot,contract:ct,more:more2,pinHash:S.settings.pinHash||'',pinSalt:S.settings.pinSalt||''};
+    var ns=Object.assign({},S.settings,{p1:g('s_p1').trim()||DEF.p1,p2:g('s_p2').trim()||DEF.p2,share1:sh,dayHours:hr,otMult:ot,more:more2});ns[CK]=ct;
     S.settings=ns;dput('ayarlar','main',ns);err.textContent='';toast('Ayarlar kaydedildi');sched();
   }
 });
@@ -1371,11 +1427,15 @@ async function init(){
     if(started)return;started=true;
     setTimeout(function(){if(!allLoaded()){slow=true;sched()}},10000);
     Object.keys(COLL).forEach(function(key){
-      db.collection(COLL[key]).onSnapshot(function(snap){
+      db.collection(cn(COLL[key])).onSnapshot(function(snap){
         S[key]=snap.docs.map(function(d){return Object.assign({id:d.id},clone(d.data()||{}))});
         loaded[key]=true;sched();
       },function(e){dbErr=(e&&e.code)||'err';loaded[key]=true;sched()});
     });
+    db.doc('ayarlar/projeler').onSnapshot(function(s){
+      var d=s.exists?clone(s.data()):{};
+      PROJ={first:d.first||'',list:Array.isArray(d.list)?d.list:[]};projLoaded=true;sched();
+    },function(){sched()});
     db.doc('ayarlar/main').onSnapshot(function(s){
       S.settings=Object.assign({},DEF,s.exists?clone(s.data()):{});
       settingsLoaded=true;sched();
