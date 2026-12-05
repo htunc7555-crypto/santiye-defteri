@@ -242,8 +242,8 @@ function num(s){
 }
 var DEF={p1:'Ortak 1',p2:'Ortak 2',share1:50,dayHours:9,otMult:1.5,contract:0,more:[],pinHash:'',pinSalt:''};
 var CATS=['Malzeme','Yakıt','Yemek','Ulaşım','Kira','Alet / Ekipman','Elektrik / Su','Ofis','Vergi / SGK','Diğer'];
-var COLL={mjobs:'muteahhitisleri',workers:'calisanlar',teams:'ekipler',timesheet:'puantaj',jobs:'isler',payments:'odemeler',expenses:'giderler',income:'gelirler',partners:'ortaklar'};
-var S={settings:Object.assign({},DEF),mjobs:[],workers:[],teams:[],timesheet:[],jobs:[],payments:[],expenses:[],income:[],partners:[]};
+var COLL={mjobs:'muteahhitisleri',workers:'calisanlar',teams:'ekipler',timesheet:'puantaj',jobs:'isler',payments:'odemeler',expenses:'giderler',income:'gelirler',partners:'ortaklar',loans:'krediler',loanpays:'kredi_taksitleri'};
+var S={settings:Object.assign({},DEF),mjobs:[],workers:[],teams:[],timesheet:[],jobs:[],payments:[],expenses:[],income:[],partners:[],loans:[],loanpays:[]};
 var loaded={},settingsLoaded=false,dbErr=null,readOnly=false,slow=false;
 var db=null,userApi=null,authRef=null;
 var view='home',date=today(),feedFilter='all',feedLimit=60,peopleTab='workers',pq='';
@@ -424,14 +424,28 @@ function compute(){
   S.partners.forEach(function(p){var a=+p.amount||0;var o=put[p.partner]!=null?p.partner:'p1';if(p.op==='take')take[o]+=a;else put[o]+=a});
   var putT=0,takeT=0;
   pl.forEach(function(x){putT+=put[x.id];takeT+=take[x.id]});
+  var L=[],LB={},loanTotal=0,loanIn=0,loanPaid=0,loanPayKasa=0,loanDebt=0,loanMonthly=0,loanCost=0;
+  S.loans.forEach(function(l){var x={l:l,paid:0};L.push(x);LB[l.id]=x});
+  S.loanpays.forEach(function(p){
+    var a=+p.amount||0;loanPaid+=a;if(LB[p.loan])LB[p.loan].paid+=a;
+    if(p.payer==='kasa'||!p.payer)loanPayKasa+=a;else if(pocket[p.payer]!=null)pocket[p.payer]+=a;
+  });
+  L.forEach(function(x){
+    var amt=+x.l.amount||0,m=+x.l.monthly||0,n=+x.l.count||0,total=n>0?n*m:amt;
+    x.left=Math.max(0,Math.round((total-x.paid)*100)/100);
+    loanTotal+=amt;if(x.l.tokasa!=='no')loanIn+=amt;loanDebt+=x.left;if(x.left>0)loanMonthly+=m;
+    /* faiz: ödenen taksitlerin içindeki faiz payı maliyete yazılır */
+    if(total>amt&&total>0)loanCost+=Math.min(x.paid,total)*(total-amt)/total;
+  });
   var cashPlain=cashIn-yevRecv;
-  var cost=wageTotal+teamTotal+exp,incT=cashPlain+prop+billed,net=incT-cost;
+  var cost=wageTotal+teamTotal+exp+loanCost,incT=cashPlain+prop+billed,net=incT-cost;
   var P={};
   pl.forEach(function(x){
     P[x.id]={put:put[x.id],pocket:pocket[x.id],take:take[x.id],cari:put[x.id]+pocket[x.id]-take[x.id],share:net*x.share/100,pct:Math.round(x.share*10)/10};
   });
   return {mjTotal:mjTotal,mjM2:mjM2,mjMt:mjMt,W:W,T:T,wageTotal:wageTotal,teamTotal:teamTotal,exp:exp,cost:cost,cashIn:cashIn,prop:prop,incT:incT,net:net,billed:billed,yevRecv:yevRecv,cashPlain:cashPlain,
-    put:putT,take:takeT,cashBal:cashIn+putT-takeT-payKasa-expKasa,
+    put:putT,take:takeT,cashBal:cashIn+putT-takeT-payKasa-expKasa+loanIn-loanPayKasa,
+    L:L,loanTotal:loanTotal,loanIn:loanIn,loanPaid:loanPaid,loanDebt:loanDebt,loanMonthly:loanMonthly,loanCost:loanCost,
     payW:payW,payT:payT,debtW:wageTotal-payW,debtT:teamTotal-payT,P:P};
 }
 function pname(o){var p=plist().find(function(x){return x.id===o});return p?p.name:S.settings.p1}
@@ -453,15 +467,41 @@ var TITLES={home:'Şantiye Defteri',puantaj:'Puantaj',hareket:'Hareketler',kisil
 
 function tile(label,val,sub,cls){return '<div class="tile"><span>'+esc(label)+'</span><b class="'+(cls||'')+'">'+esc(val)+'</b>'+(sub?'<small>'+esc(sub)+'</small>':'')+'</div>'}
 
+function netBox(c){
+  var tot=0;
+  var rows=plist().map(function(p){
+    var v=Math.round(c.P[p.id].cari*100)/100;tot+=v;
+    return '<dt>'+esc(p.name)+(v<0?' (firmaya borçlu)':'')+'</dt><dd class="'+(v<0?'neg':'')+'">'+money(v)+'</dd>';
+  }).join('');
+  return '<h2>Ortakların net alacağı</h2><div class="pcard netbox"><dl>'+rows+'<dt class="tot">Toplam</dt><dd class="tot '+(tot<0?'neg':'')+'">'+money(tot)+'</dd></dl></div>';
+}
+function loanBox(c){
+  var h='<h2>Krediler</h2>';
+  if(c.L.length){
+    h+='<div class="summary"><div><span>Çekilen</span><b>'+money(c.loanTotal)+'</b></div><div><span>Aylık taksit</span><b>'+money(c.loanMonthly)+'</b></div><div style="text-align:right"><span>Kalan borç</span><b class="'+(c.loanDebt>0?'neg':'')+'">'+money(c.loanDebt)+'</b></div></div>';
+    h+=c.L.slice().sort(function(a,b){return (a.left<=0)-(b.left<=0)||(a.l.date<b.l.date?1:-1)}).map(function(x){
+      var l=x.l;
+      return '<div class="pcard"><h3>'+esc(whoName(l.who))+(l.bank?' · '+esc(l.bank):'')+(x.left<=0?' <span class="tag in">Bitti</span>':'')+'</h3><dl>'+
+        '<dt>Çekilen kredi ('+trDate(l.date)+')</dt><dd>'+money(l.amount)+'</dd>'+
+        '<dt>Aylık taksit'+(+l.count>0?' ('+nf.format(l.count)+' ay)':'')+'</dt><dd>'+money(l.monthly)+'</dd>'+
+        '<dt>Ödenen</dt><dd>'+money(x.paid)+'</dd>'+
+        '<dt class="tot">Kalan borç</dt><dd class="tot '+(x.left>0?'neg':'')+'">'+money(x.left)+'</dd></dl>'+
+        '<div class="bar" style="margin:10px 0 0">'+(x.left>0?'<button class="btn sm primary grow" data-act="loanpay" data-id="'+esc(l.id)+'">Taksit öde</button>':'<span class="grow"></span>')+
+        '<button class="btn sm" data-act="rec" data-t="kredi" data-id="'+esc(l.id)+'">Düzenle</button></div></div>';
+    }).join('');
+  }
+  return h+'<div class="bar"><button class="btn block" data-act="quick" data-t="kredi">+ Kredi ekle</button></div>';
+}
 function viewHome(){
   var c=compute();
-  var empty=!S.workers.length&&!S.teams.length&&!S.income.length&&!S.expenses.length&&!S.partners.length;
+  var empty=!S.workers.length&&!S.teams.length&&!S.income.length&&!S.expenses.length&&!S.partners.length&&!S.loans.length;
   var h='';
-  if(empty&&Object.keys(loaded).length>=9){
+  if(empty&&allLoaded()){
     h+='<section class="hint"><b>Başlamak için</b><p>Önce Kişiler sekmesinden çalışanlarınızı ve ekiplerinizi ekleyin, Ayarlar sekmesinden ortak adlarını yazın. Sonra her gün Puantaj sekmesinden günü girin.</p></section>';
   }
   h+='<section class="hero"><div class="lbl">Kasa bakiyesi</div><div class="big '+(c.cashBal<0?'neg':'')+'">'+money(c.cashBal)+'</div>'+
-     '<div class="sub">Nakit tahsilat '+money(c.cashIn)+' · Ortak sermayesi '+money(c.put)+'</div></section>';
+     '<div class="sub">Nakit tahsilat '+money(c.cashIn)+' · Ortak sermayesi '+money(c.put)+(c.loanIn>0?' · Kredi '+money(c.loanIn):'')+'</div></section>';
+  h+=netBox(c)+loanBox(c);
   var wDays=0,wCount=0;
   Object.keys(c.W).forEach(function(k){var x=c.W[k];wDays+=x.days;if(x.earn>0||x.paid>0)wCount++});
   h+='<div class="grid2">'+
@@ -471,7 +511,7 @@ function viewHome(){
      tile('Net kâr / zarar',money(c.net),'Gelir − maliyet',c.net<0?'neg':'')+
      tile('Gayrimenkul',money(c.prop),'anlaşılan değer')+
      tile('Ödenmemiş borç',money(c.debtW+c.debtT),'Çalışan '+money(c.debtW)+' · Ekip '+money(c.debtT))+
-     tile('Toplam maliyet',money(c.cost),'Gider '+money(c.exp))+'</div>';
+     tile('Toplam maliyet',money(c.cost),'Gider '+money(c.exp)+(c.loanCost>0?' · Kredi faizi '+money(c.loanCost):''))+'</div>';
   var ctAll=(+S.settings.contract||0)+c.mjTotal;
   if(ctAll>0){
     h+='<div class="grid2">'+tile('Müteahhit iş bedeli',money(ctAll),c.mjTotal>0?(S.mjobs.length+' iş · '+nf.format(c.mjM2)+' m² · '+nf.format(c.mjMt)+' mt'):'sözleşme bedeli')+tile('Kalan alacak',money(ctAll-(c.cashPlain+c.prop)),'nakit + gayrimenkul düşüldü')+'</div>';
@@ -522,11 +562,15 @@ function feedItems(){
     sub:(j.desc||'İş')+' · '+nf.format(+j.qty||0)+' '+(j.unit||'')+' × '+money(j.price),amt:(+j.qty||0)*(+j.price||0),neutral:true,tag:'Ekip işi',cls:''})});
   S.mjobs.forEach(function(j){it.push({t:'mj',f:'mj',id:j.id,date:j.date,ts:j.ts||0,upd:j.upd||0,by:j.by||'',cr:j.cr||0,title:(j.contractor||'Müteahhit')+(j.desc?' · '+j.desc:''),
     sub:mjLine(j),amt:+j.total||0,neutral:true,tag:'Müteahhit işi',cls:'prop'})});
+  S.loans.forEach(function(l){it.push({t:'kredi',f:'kredi',id:l.id,date:l.date,ts:l.ts||0,upd:l.upd||0,by:l.by||'',cr:l.cr||0,title:whoName(l.who)+' · Kredi',
+    sub:(l.bank?l.bank+' · ':'')+'aylık '+money(l.monthly),amt:+l.amount||0,neutral:l.tokasa==='no',tag:'Kredi',cls:'in'})});
+  S.loanpays.forEach(function(p){var l=S.loans.find(function(x){return x.id===p.loan});it.push({t:'taksit',f:'kredi',id:p.id,date:p.date,ts:p.ts||0,upd:p.upd||0,by:p.by||'',cr:p.cr||0,title:(l?whoName(l.who):'Kredi')+' · Taksit',
+    sub:((l&&l.bank)||'Kredi taksiti')+payerTxt(p.payer)+(p.note?' · '+p.note:''),amt:-(+p.amount||0),tag:'Taksit',cls:'out'})});
   it.sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:(b.ts-a.ts)});
   return it;
 }
 function viewHareket(){
-  var F=[['all','Tümü'],['odeme','Ödeme'],['gider','Gider'],['gelir','Gelir'],['ortak','Ortak'],['is','Ekip işi'],['mj','Müteahhit işi']];
+  var F=[['all','Tümü'],['odeme','Ödeme'],['gider','Gider'],['gelir','Gelir'],['ortak','Ortak'],['is','Ekip işi'],['mj','Müteahhit işi'],['kredi','Kredi']];
   var h='<div class="chips">'+F.map(function(f){return '<button class="chip '+(feedFilter===f[0]?'on':'')+'" data-act="filter" data-v="'+f[0]+'">'+f[1]+'</button>'}).join('')+'</div>';
   var items=feedItems().filter(function(i){return feedFilter==='all'||i.f===feedFilter});
   if(!items.length){return h+'<div class="list"><div class="empty">Henüz kayıt yok. Sağ alttaki + düğmesiyle ekleyin.</div></div>'}
@@ -593,7 +637,13 @@ function refreshPeopleList(){
   if(peopleTab==='workers'){arr=Object.keys(c.W).map(function(k){return c.W[k]}).sort(function(a,b){return (a.w.active==='no')-(b.w.active==='no')||String(a.w.name).localeCompare(b.w.name,'tr')});box.innerHTML=peopleRows(arr,'worker')}
   else if(peopleTab==='teams'){arr=Object.keys(c.T).map(function(k){return c.T[k]}).sort(function(a,b){return (a.t.active==='no')-(b.t.active==='no')||String(a.t.name).localeCompare(b.t.name,'tr')});box.innerHTML=peopleRows(arr,'team')}
 }
-document.addEventListener('input',function(e){var t=e.target;if(t&&t.id==='pq'){pq=t.value;refreshPeopleList()}});
+document.addEventListener('input',function(e){var t=e.target;if(t&&t.id==='pq'){pq=t.value;if(view==='puantaj')filterDay();else refreshPeopleList()}});
+/* puantaj araması: kartları yeniden çizmeden gizle/göster */
+function filterDay(){
+  var any=false;
+  Array.prototype.forEach.call(document.querySelectorAll('#view .w[data-name]'),function(el){var ok=pMatch(el.getAttribute('data-name'));el.hidden=!ok;if(ok)any=true});
+  var n=$('#pnone');if(n)n.hidden=any;
+}
 function balCell(bal){
   var v=Math.round(bal*100)/100;
   if(v===0)return '<div class="amt">Ödendi</div>';
@@ -614,7 +664,7 @@ function viewPuantaj(){
     var amt=d*r+o*r/hrs*mult;totD+=d;totO+=o;totA+=amt;
     var bl=e&&e.b,br=e&&+e.br>0?+e.br:r,bamt=bl?d*br+o*br/hrs*mult:0;totB+=bamt;
     function sb(v,l){return '<button class="'+(d===v?'on':'')+'" data-act="pd" data-w="'+esc(w.id)+'" data-v="'+v+'" aria-pressed="'+(d===v)+'">'+l+'</button>'}
-    return '<div class="w"><div class="head"><div class="nm">'+esc(w.name)+'</div><div class="rt">günlük '+money(r)+'</div></div>'+
+    return '<div class="w" data-name="'+esc(w.name)+'"'+(pMatch(w.name)?'':' hidden')+'><div class="head"><div class="nm">'+esc(w.name)+'</div><div class="rt">günlük '+money(r)+'</div></div>'+
       '<div class="ctl"><div class="seg">'+sb(0,'Yok')+sb(0.5,'½')+sb(1,'1 gün')+'</div>'+
       '<div class="step"><button data-act="po" data-w="'+esc(w.id)+'" data-v="-1" aria-label="Mesai azalt">−</button><span><b>'+nf.format(o)+'</b>mesai sa</span><button data-act="po" data-w="'+esc(w.id)+'" data-v="1" aria-label="Mesai artır">+</button></div></div>'+
       '<div class="bill"><button class="chip '+(bl?'on':'')+'" data-act="pb" data-w="'+esc(w.id)+'" aria-pressed="'+(!!bl)+'">Müteahhite yevmiye</button>'+
@@ -636,7 +686,8 @@ function viewPuantaj(){
   if(!list.length){
     h+='<div class="list"><div class="empty">Puantaj için önce çalışan ekleyin.</div></div><div class="bar" style="margin-top:12px"><button class="btn primary block" data-act="addw">+ Çalışan ekle</button></div>';
   }else{
-    h+=rows+'<div class="bar"><button class="btn block" data-act="addw">+ Çalışan ekle</button></div>'
+    var none=!list.some(function(w){return pMatch(w.name)});
+    h+=searchBox('Kişi ara (isim yazın)')+rows+'<div class="list" id="pnone" style="margin-bottom:10px"'+(none?'':' hidden')+'><div class="empty">Bu isimde kimse bulunamadı.</div></div><div class="bar"><button class="btn block" data-act="addw">+ Çalışan ekle</button></div>'
   }
   return h;
 }
@@ -758,8 +809,8 @@ function personOpts(kind){
 function normName(x){return String(x||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('tr')}
 function nameOf(kind,id){var arr=kind==='team'?S.teams:S.workers;var x=arr.find(function(a){return a.id===id});return x?x.name:''}
 function recForm(type,id,preset){
-  var coll=COLL[{odeme:'payments',gider:'expenses',gelir:'income',ortak:'partners',is:'jobs',mj:'mjobs',worker:'workers',team:'teams'}[type]];
-  var arr=S[{odeme:'payments',gider:'expenses',gelir:'income',ortak:'partners',is:'jobs',mj:'mjobs',worker:'workers',team:'teams'}[type]];
+  var coll=COLL[{odeme:'payments',gider:'expenses',gelir:'income',ortak:'partners',is:'jobs',mj:'mjobs',worker:'workers',team:'teams',kredi:'loans',taksit:'loanpays'}[type]];
+  var arr=S[{odeme:'payments',gider:'expenses',gelir:'income',ortak:'partners',is:'jobs',mj:'mjobs',worker:'workers',team:'teams',kredi:'loans',taksit:'loanpays'}[type]];
   var ex=id?arr.find(function(x){return x.id===id}):null;
   var rid=id||(db?newId(coll):'x'),ts=ex&&ex.ts?ex.ts:Date.now();
   var base=Object.assign({date:today()},ex||{},preset||{});
@@ -800,6 +851,24 @@ function recForm(type,id,preset){
       {k:'note',label:'Not (isteğe bağlı)'}]};
     cfg.save=function(v){var a=needAmt(v);if(chkDate(v))return chkDate(v);if(a==null)return 'Tutarı yazın.';
       return {coll:coll,id:rid,doc:{date:v.date,type:v.type,desc:(v.desc||'').trim(),amount:a,note:(v.note||'').trim(),ts:ts}}};
+  }else if(type==='kredi'){
+    cfg.title=ex?'Krediyi düzenle':'Kredi ekle';
+    cfg.values=Object.assign({who:'p1',tokasa:'yes'},base,{amount:base.amount!=null?String(base.amount):'',monthly:base.monthly!=null?String(base.monthly):'',count:+base.count>0?String(base.count):''});
+    if(ex)cfg.del={run:function(){S.loanpays.filter(function(p){return p.loan===id}).forEach(function(p){ddel(COLL.loanpays,p.id)});ddel(coll,id)}};
+    cfg.fields=function(){return [{k:'date',label:'Kredinin çekildiği tarih',type:'date'},{k:'who',label:'Kim çekti',type:'select',opts:partnerOpts()},
+      {k:'bank',label:'Banka / açıklama (isteğe bağlı)'},{k:'amount',label:'Çekilen kredi (₺)',type:'money'},{k:'monthly',label:'Aylık taksit (₺)',type:'money'},
+      {k:'count',label:'Taksit sayısı (ay)',type:'number',hint:'Yazarsanız kalan borç faiziyle hesaplanır. Boş bırakırsanız çekilen tutar üzerinden hesaplanır.'},
+      {k:'tokasa',label:'Para kasaya girdi mi',type:'select',opts:[['yes','Evet, kasaya ekle'],['no','Hayır, kasaya ekleme']],hint:'Bu parayı daha önce "Sermaye koyma" olarak yazdıysanız o kaydı silin, yoksa iki kez sayılır.'}]};
+    cfg.save=function(v){var a=needAmt(v),m=num(v.monthly),n=String(v.count||'').trim()?num(v.count):0;if(chkDate(v))return chkDate(v);if(a==null)return 'Kredi tutarını yazın.';
+      if(!(m>0))return 'Aylık taksidi yazın.';if(isNaN(n)||n<0||n!==Math.floor(n))return 'Taksit sayısını tam sayı olarak yazın.';
+      return {coll:coll,id:rid,doc:{date:v.date,who:v.who,bank:(v.bank||'').trim(),amount:a,monthly:m,count:n,tokasa:v.tokasa,ts:ts}}};
+  }else if(type==='taksit'){
+    cfg.title=ex?'Taksiti düzenle':'Taksit ödemesi';
+    cfg.values=Object.assign({payer:'kasa'},base,{amount:base.amount!=null?String(base.amount):''});
+    cfg.fields=function(){return [D,{k:'amount',label:'Ödenen tutar (₺)',type:'money',hint:'Daha önce ödediğiniz birkaç taksit varsa toplamını tek seferde yazabilirsiniz.'},
+      {k:'payer',label:'Parayı kim verdi',type:'select',opts:payerOpts()},{k:'note',label:'Açıklama (isteğe bağlı)'}]};
+    cfg.save=function(v){var a=needAmt(v);if(chkDate(v))return chkDate(v);if(a==null)return 'Tutarı yazın.';
+      return {coll:coll,id:rid,doc:{date:v.date,loan:base.loan,amount:a,payer:v.payer,note:(v.note||'').trim(),ts:ts}}};
   }else if(type==='ortak'){
     cfg.title=ex?'Ortak kaydını düzenle':'Ortak parası';
     cfg.values=Object.assign({partner:'p1',op:'put'},base,{amount:base.amount!=null?String(base.amount):''});
@@ -1080,7 +1149,7 @@ function openReset(){
     '<option value="allx">Tüm kayıtlar + çalışan ve ekip listeleri</option>'+
     '<option value="p">Sadece puantaj (tarihe kadar)</option>'+
     '<option value="po">Puantaj + çalışan ödemeleri (tarihe kadar)</option></select>'+
-    '<small>Tüm kayıtlar: puantaj, ödemeler, giderler, gelirler, ortak parası, ekip işleri ve müteahhit işleri silinir. Çalışan ve ekip listeleri, ortak adları ve payları, kilit şifresi kalır. Sözleşme bedeli sıfırlanır.</small></label>'+
+    '<small>Tüm kayıtlar: puantaj, ödemeler, giderler, gelirler, ortak parası, ekip işleri, müteahhit işleri, krediler ve taksitler silinir. Çalışan ve ekip listeleri, ortak adları ve payları, kilit şifresi kalır. Sözleşme bedeli sıfırlanır.</small></label>'+
     '<label class="fld" id="r_datewrap" hidden><span>Bu tarihe kadar olanlar silinsin</span><input id="r_date" type="date" value="'+today()+'"></label><p class="err" id="r_err"></p>',
     '<button class="btn danger" data-act="doreset">Sıfırla</button>');
 }
@@ -1088,7 +1157,7 @@ function doReset(){
   var cut=document.getElementById('r_date').value,mode=document.getElementById('r_mode').value,er=$('#r_err');
   var full=(mode==='all'||mode==='allx'),paths=[],what='';
   if(full){
-    ['timesheet','payments','expenses','income','partners','jobs','mjobs'].concat(mode==='allx'?['workers','teams']:[]).forEach(function(k){
+    ['timesheet','payments','expenses','income','partners','jobs','mjobs','loans','loanpays'].concat(mode==='allx'?['workers','teams']:[]).forEach(function(k){
       S[k].forEach(function(x){paths.push(COLL[k]+'/'+x.id)});
     });
     if(!paths.length&&!(+S.settings.contract>0)){er.textContent='Silinecek kayıt yok.';return}
@@ -1115,6 +1184,7 @@ function doReset(){
 document.addEventListener('click',function(ev){
   var el=ev.target.closest('[data-act]');if(!el)return;
   var a=el.getAttribute('data-act'),v=el.getAttribute('data-v'),id=el.getAttribute('data-id'),t=el.getAttribute('data-t');
+  var af=document.activeElement;if(af&&af.id==='pq')af.blur();
   if(a==='goto'){view=v;pq='';if(v==='hareket')feedLimit=60;closeSheet();sched();window.scrollTo(0,0)}
   else if(a==='closesheet'){closeSheet()}
   else if(a==='fab'){
@@ -1126,9 +1196,13 @@ document.addEventListener('click',function(ev){
       '<button class="act" data-act="quick" data-t="ortak"><b>Ortak parası</b><span>Sermaye / para çekme</span></button>'+
       '<button class="act" data-act="quick" data-t="is"><b>Ekip işi</b><span>Hakediş yaz</span></button>'+
       '<button class="act" data-act="quick" data-t="mj"><b>Müteahhit işi</b><span>m² / mt, birim fiyat</span></button>'+
+      '<button class="act" data-act="quick" data-t="kredi"><b>Kredi</b><span>Çekilen ve aylık taksit</span></button>'+
       '<button class="act" data-act="goto" data-v="puantaj"><b>Puantaj</b><span>Günlük liste</span></button></div>','');
   }
   else if(a==='quick'){if(!canWrite())return;recForm(t)}
+  else if(a==='loanpay'){if(!canWrite())return;var ln=S.loans.find(function(x){return x.id===id});if(!ln)return;
+    var lx=compute().L.find(function(x){return x.l.id===id});
+    recForm('taksit',null,{loan:id,amount:Math.min(+ln.monthly||0,lx.left),date:today()})}
   else if(a==='rec'){recForm(t,id)}
   else if(a==='filter'){feedFilter=v;feedLimit=60;sched()}
   else if(a==='more'){feedLimit+=60;sched()}
@@ -1179,7 +1253,7 @@ document.addEventListener('click',function(ev){
   }
   else if(a==='iam'){saveMe(v);closeSheet();sched();toast('Bu telefon: '+whoName(v))}
   else if(a==='whoami'){askWho()}
-  else if(a==='seeday'){date=id;view='puantaj';closeSheet();sched();window.scrollTo(0,0)}
+  else if(a==='seeday'){pq='';date=id;view='puantaj';closeSheet();sched();window.scrollTo(0,0)}
   else if(a==='addpartner'){
     if(!canWrite())return;
     openForm({title:'Ortak ekle',values:{name:'',share:'0'},del:null,
@@ -1197,7 +1271,7 @@ document.addEventListener('click',function(ev){
       }});
   }
   else if(a==='delpartner'){
-    var used=S.partners.some(function(p){return p.partner===id})||S.payments.some(function(p){return p.payer===id})||S.expenses.some(function(g){return g.payer===id});
+    var used=S.partners.some(function(p){return p.partner===id})||S.payments.some(function(p){return p.payer===id})||S.expenses.some(function(g){return g.payer===id})||S.loans.some(function(l){return l.who===id})||S.loanpays.some(function(p){return p.payer===id});
     if(used){toast('Bu ortağın kayıtları var, silinemez.',true);return}
     if(!canWrite())return;
     if(!confirm('Ortak silinsin mi?'))return;
