@@ -430,23 +430,32 @@ function compute(){
     var a=+p.amount||0;loanPaid+=a;if(LB[p.loan])LB[p.loan].paid+=a;
     if(p.payer==='kasa'||!p.payer)loanPayKasa+=a;else if(pocket[p.payer]!=null)pocket[p.payer]+=a;
   });
+  var loanOut={};
   L.forEach(function(x){
     var amt=+x.l.amount||0,m=+x.l.monthly||0,n=+x.l.count||0,total=n>0?n*m:amt;
     x.left=Math.max(0,Math.round((total-x.paid)*100)/100);
     loanTotal+=amt;if(x.l.tokasa!=='no')loanIn+=amt;loanDebt+=x.left;if(x.left>0)loanMonthly+=m;
-    /* faiz: ödenen taksitlerin içindeki faiz payı maliyete yazılır */
-    if(total>amt&&total>0)loanCost+=Math.min(x.paid,total)*(total-amt)/total;
+    /* kredi faizinin tamamı maliyettir; kasaya girmeyen kredi, çeken ortağın alacağından düşer */
+    if(total>amt)loanCost+=total-amt;
+    if(x.l.tokasa==='no'){var w=pocket[x.l.who]!=null?x.l.who:'p1';loanOut[w]=(loanOut[w]||0)+amt}
   });
   var cashPlain=cashIn-yevRecv;
-  var cost=wageTotal+teamTotal+exp+loanCost,incT=cashPlain+prop+billed,net=incT-cost;
+  /* kişi/ekip başına: hakediş mi ödenen mi büyükse maliyet o (hakedişsiz yazılan ödemeler de sayılsın) */
+  var wageCost=0,teamCost=0,debtW=0,debtT=0;
+  Object.keys(W).forEach(function(i){var x=W[i];wageCost+=Math.max(x.earn,x.paid);debtW+=Math.max(0,x.earn-x.paid)});
+  Object.keys(T).forEach(function(i){var x=T[i];teamCost+=Math.max(x.earn,x.paid);debtT+=Math.max(0,x.earn-x.paid)});
+  var workVal=Math.max((+st.contract||0)+mjTotal,cashPlain+prop),yevVal=Math.max(billed,yevRecv);
+  var cost=wageCost+teamCost+exp+loanCost,incT=workVal+yevVal,net=incT-cost;
+  var recv=incT-cashIn-prop;
   var P={};
   pl.forEach(function(x){
-    P[x.id]={put:put[x.id],pocket:pocket[x.id],take:take[x.id],cari:put[x.id]+pocket[x.id]-take[x.id],share:net*x.share/100,pct:Math.round(x.share*10)/10};
+    var lo=loanOut[x.id]||0,sh=net*x.share/100;
+    P[x.id]={put:put[x.id],pocket:pocket[x.id],take:take[x.id],loanOut:lo,total:put[x.id]+pocket[x.id]-take[x.id]-lo+sh,share:sh,pct:Math.round(x.share*10)/10};
   });
   return {mjTotal:mjTotal,mjM2:mjM2,mjMt:mjMt,W:W,T:T,wageTotal:wageTotal,teamTotal:teamTotal,exp:exp,cost:cost,cashIn:cashIn,prop:prop,incT:incT,net:net,billed:billed,yevRecv:yevRecv,cashPlain:cashPlain,
     put:putT,take:takeT,cashBal:cashIn+putT-takeT-payKasa-expKasa+loanIn-loanPayKasa,
     L:L,loanTotal:loanTotal,loanIn:loanIn,loanPaid:loanPaid,loanDebt:loanDebt,loanMonthly:loanMonthly,loanCost:loanCost,
-    payW:payW,payT:payT,debtW:wageTotal-payW,debtT:teamTotal-payT,P:P};
+    payW:payW,payT:payT,debtW:debtW,debtT:debtT,wageCost:wageCost,teamCost:teamCost,workVal:workVal,yevVal:yevVal,recv:recv,P:P};
 }
 function pname(o){var p=plist().find(function(x){return x.id===o});return p?p.name:S.settings.p1}
 function partnerOpts(){return plist().map(function(p){return [p.id,p.name]})}
@@ -468,12 +477,25 @@ var TITLES={home:'Şantiye Defteri',puantaj:'Puantaj',hareket:'Hareketler',kisil
 function tile(label,val,sub,cls){return '<div class="tile"><span>'+esc(label)+'</span><b class="'+(cls||'')+'">'+esc(val)+'</b>'+(sub?'<small>'+esc(sub)+'</small>':'')+'</div>'}
 
 function netBox(c){
-  var tot=0;
-  var rows=plist().map(function(p){
-    var v=Math.round(c.P[p.id].cari*100)/100;tot+=v;
-    return '<dt>'+esc(p.name)+(v<0?' (firmaya borçlu)':'')+'</dt><dd class="'+(v<0?'neg':'')+'">'+money(v)+'</dd>';
-  }).join('');
-  return '<h2>Ortakların net alacağı</h2><div class="pcard netbox"><dl>'+rows+'<dt class="tot">Toplam</dt><dd class="tot '+(tot<0?'neg':'')+'">'+money(tot)+'</dd></dl></div>';
+  var r2=function(v){var x=Math.round(v*100)/100;return x===0?0:x};
+  function line(l,v,sign){return '<dt>'+esc(l)+'</dt><dd>'+(sign&&r2(v)?sign+' ':'')+money(v)+'</dd>'}
+  function total(l,v){return '<dt class="tot">'+esc(l)+'</dt><dd class="tot '+(r2(v)<0?'neg':'')+'">'+money(r2(v))+'</dd>'}
+  var h='<h2>Genel hesap</h2><div class="pcard" id="genel"><dl>'+
+    line('Yapılan iş (müteahhit)',c.workVal,'+')+line('Müteahhite yazılan yevmiye',c.yevVal,'+')+
+    line('Yevmiyeler',c.wageCost,'−')+line('Ekiplere',c.teamCost,'−')+line('Masraflar',c.exp,'−')+line('Kredi faizi',c.loanCost,'−')+
+    total(r2(c.net)<0?'Kalan tutar (zarar)':'Kalan tutar (kâr)',c.net)+'</dl></div>';
+  var sum=0,cards='';
+  plist().forEach(function(pp){
+    var p=c.P[pp.id];sum+=p.total;
+    cards+='<div class="pcard"><h3>'+esc(pp.name)+(r2(p.total)<0?' <span class="tag out">Firmaya borçlu</span>':'')+'</h3><dl>'+
+      line('Kâr payı (%'+nf.format(p.pct)+')',p.share)+line('Koyduğu sermaye',p.put,'+')+line('Cebinden ödediği',p.pocket,'+')+line('Çektiği',p.take,'−')+
+      (p.loanOut?line('Kasaya girmeyen kredisi',p.loanOut,'−'):'')+total('Net alacağı',p.total)+'</dl></div>';
+  });
+  h+='<h2>Ortakların net alacağı</h2>'+cards+'<div class="pcard"><dl>'+
+    line('Kasadaki para',c.cashBal)+line('Müteahhitten kalan alacak',c.recv,'+')+line('Gayrimenkul',c.prop,'+')+
+    line('Ödenecek yevmiye ve ekip borcu',c.debtW+c.debtT,'−')+line('Kalan kredi borcu',c.loanDebt,'−')+
+    total('Ortaklara kalan toplam',sum)+'</dl></div>';
+  return h;
 }
 function loanBox(c){
   var h='<h2>Krediler</h2>';
@@ -506,9 +528,9 @@ function viewHome(){
   Object.keys(c.W).forEach(function(k){var x=c.W[k];wDays+=x.days;if(x.earn>0||x.paid>0)wCount++});
   h+='<div class="grid2">'+
      tile('Toplam yevmiye',money(c.wageTotal),wCount+' kişi · '+nf.format(wDays)+' gün')+
-     tile('Ödenen yevmiye',money(c.payW),'Kalan borç '+money(c.wageTotal-c.payW))+'</div>';
+     tile('Ödenen yevmiye',money(c.payW),'Kalan borç '+money(c.debtW))+'</div>';
   h+='<div class="grid2">'+
-     tile('Net kâr / zarar',money(c.net),'Gelir − maliyet',c.net<0?'neg':'')+
+     tile('Net kâr / zarar',money(c.net),'Yapılan iş − maliyet',c.net<0?'neg':'')+
      tile('Gayrimenkul',money(c.prop),'anlaşılan değer')+
      tile('Ödenmemiş borç',money(c.debtW+c.debtT),'Çalışan '+money(c.debtW)+' · Ekip '+money(c.debtT))+
      tile('Toplam maliyet',money(c.cost),'Gider '+money(c.exp)+(c.loanCost>0?' · Kredi faizi '+money(c.loanCost):''))+'</div>';
@@ -528,16 +550,6 @@ function viewHome(){
     '<button class="act" data-act="quick" data-t="ortak"><b>Ortak parası</b><span>Sermaye / para çekme</span></button>'+
     '<button class="act" data-act="quick" data-t="is"><b>Ekip işi</b><span>Hakediş yaz</span></button>'+
     '<button class="act" data-act="quick" data-t="mj"><b>Müteahhit işi</b><span>m² / mt, birim fiyat</span></button></div>';
-  h+='<h2>Ortaklar</h2>';
-  plist().forEach(function(pp){
-    var p=c.P[pp.id];
-    h+='<div class="pcard"><h3>'+esc(pp.name)+'</h3><dl>'+
-      '<dt>Koyduğu sermaye</dt><dd>'+money(p.put)+'</dd>'+
-      '<dt>Cebinden ödediği</dt><dd>'+money(p.pocket)+'</dd>'+
-      '<dt>Çektiği</dt><dd>'+money(p.take)+'</dd>'+
-      '<dt class="tot">Net cari alacak</dt><dd class="tot">'+money(p.cari)+'</dd>'+
-      '<dt>Kâr payı (%'+nf.format(p.pct)+')</dt><dd class="'+(p.share<0?'neg':'')+'">'+money(p.share)+'</dd></dl></div>';
-  });
   return h;
 }
 
